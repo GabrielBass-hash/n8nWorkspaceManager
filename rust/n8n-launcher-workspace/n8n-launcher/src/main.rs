@@ -154,10 +154,11 @@ fn self_test() -> Result<(), anyhow::Error> {
     {
         // One tick of the event loop is enough to prove the window can open.
         let _app = iced::application(
-            "n8n-launcher self-test",
+            n8n_launcher::app::LauncherState::default,
             n8n_launcher::app::update,
             n8n_launcher::app::view,
         )
+        .title("n8n-launcher self-test")
         .subscription(n8n_launcher::app::subscription)
         .theme(n8n_launcher::app::theme)
         .window(n8n_launcher::app::window(

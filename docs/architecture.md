@@ -20,7 +20,7 @@ Les chemins ci-dessous sont relatifs à
 |---|---|
 | `main.rs` | Entrée. `--self-test` court-circuite config, lock et Docker ; sinon lock mono-instance → résolution Docker → journal → chargement config → interface ou premier lancement → arrêt ordonné. Distingue config absente (wizard) et config illisible (backup `launcher.db.corrupt-<ts>` puis arrêt). Trace `Surveillance active` / `Surveillance terminée`. |
 | `app.rs` | Coquille iced : `run_gui`, `LauncherState`/`Message`/`update`/`view`/`theme`/`subscription`/`window` (1180×740, minimum 1024×640), drapeau de shutdown, tick de 200 ms, handlers `ctrlc`, `close_session`/`stop_all` (via `stop_with_sync`), `prompt_first_launch`, `self_test`. Les opérations longues passent par `tokio::task::spawn_blocking` avec un manager reconstructible depuis `ConfigStore` + `DockerManager` (`WorkspaceManager` n'est pas `Send`). |
-| `gui/` | Interface sombre : `theme.rs` (palette, styles, tons), `icons.rs` (SVG embarqués), `widgets.rs` (pastilles, en-têtes, états vides), `pages.rs` (sidebar, cartes, journal, réglages, modales). Consomme `workspaces/status.rs`, ne duplique aucune règle d'action. |
+| `ui/` | Interface sombre (iced 0.14, TEA modulaire) : `theme/` (tokens `Spacing`/`Radius`/`FontSize`, palette, styles), `components/` (boutons, cartes, pastilles, badges, modales…), `screens/` (`workspaces`, `journal`, `settings`, `wizard`, chacun `State`+`Message`+`update`+`view`), `shell.rs`, `icons.rs`, `ids.rs`. Consomme `workspaces/status.rs`, ne duplique aucune règle d'action. Grille **responsive** (`iced::widget::responsive`). Wiring `dev-mcp` (`iced-mcp`) sous feature `dev-mcp`. |
 | `platform/browser.rs` | Ouverture de l'URL d'un workspace par un lanceur natif (`xdg-open` / `open` / `cmd /C start`), sans dépendance supplémentaire. |
 | `core/config.rs` | `ConfigStore` SQLite (`launcher.db`, WAL, busy timeout 10 s, `meta` + `workspaces`, droits `0600`). `load`/`mutate`, migration unique du `config.json` legacy, `backup_unreadable`. `close()` est un no-op (pas de connexion persistante). |
 | `core/filelock.rs` | `FileLock` réentrant sur `flock`/verrou OS, `acquire_single_instance_lock` (`launcher.lock`). |
@@ -79,7 +79,7 @@ commandes de statut d'exécution générées ; les tests s'auto-ignorent sans da
   (avec un tableau `scopes` et un `expiresAt` numérique). n8n sert du HTML
   transitoire au démarrage, d'où les retries de `_ensure_owner`.
 - **Pas de réutilisation de fenêtre navigateur dans le port Rust.** Il existe un
-  `browser_profile_dir()` dans `core/paths.rs`, mais aucun module `gui/browser.rs`
+  `browser_profile_dir()` dans `core/paths.rs`, mais aucun module `ui/browser.rs`
   n'interroge DevTools `/json/list` ni n'appelle `/json/activate/<id>`. Ouvrir
   deux fois le même workspace ouvrira deux fenêtres.
 - **Les labels `docker ps` ne sont pas toujours une map.**

@@ -16,7 +16,10 @@ directories = "6"
 
 # CLI / iced UI
 clap = { version = "4", features = ["derive"] }
-iced = { version = "0.13", features = ["tokio", "svg"] }
+iced = { version = "0.14", features = ["tokio", "svg"] }
+
+# In-app MCP bridge for iced, only pulled in for `dev-mcp` builds.
+iced-mcp = { version = "0.3", optional = true }
 
 # Filesystem / process
 walkdir = "2"
@@ -49,3 +52,7 @@ lazy_static = "1"
 # not a binary that bails with "GUI feature not enabled".
 default = ["gui"]
 gui = []
+
+# Development-only: expose the iced-mcp bridge so an AI agent can inspect and
+# drive the running app. Activated at runtime with `ICED_MCP=1`.
+dev-mcp = ["dep:iced-mcp"]

@@ -1,49 +1,61 @@
-//! Palette et styles de l'interface.
+//! Palette et styles d'application.
 //!
-//! Les couleurs vivent ici (et nulle part dans la vue) pour qu'une carte, une
-//! pastille d'état ou un bouton partagent exactement les mêmes tokens. Les
-//! functions de style sont des functions pures : iced les appelle à chaque
-//! rendu, elles ne doivent donc jamais lire d'état global.
+//! Toutes les couleurs vivent ici et **nulle part ailleurs** ; les vues
+//! n'instancient jamais `Color::from_rgb`. Les fonctions de style sont pures
+//! et lisibles par iced à chaque rendu sans état global.
 
 use iced::theme::Palette;
 use iced::widget::{button, container, svg, text_input};
 use iced::{Background, Color, Gradient, Shadow, Theme};
 
+pub mod tokens;
+
 pub use iced::color;
 
 use crate::workspaces::status::StatusTone;
 
-/// Fond général de la fenêtre.
+// --- Palette sombre (moderne) ------------------------------------------------
+
+/// Fond général.
 pub const BG: Color = color!(0x0B1020);
 /// Fond de la barre latérale.
 pub const SIDEBAR: Color = color!(0x0E1424);
-/// Surface des cartes et panneaux.
+/// Surface des cartes/panneaux.
 pub const SURFACE: Color = color!(0x141B2E);
 /// Surface au survol.
 pub const SURFACE_HOVER: Color = color!(0x1B2440);
-/// Bordure subtile des surfaces.
+/// Bordure subtile.
 pub const BORDER: Color = color!(0x24304D);
 /// Texte principal.
 pub const TEXT: Color = color!(0xE8ECF8);
 /// Texte secondaire.
 pub const MUTED: Color = color!(0x93A0BD);
-/// Première couleur de l'accent.
+/// Accent primaire.
 pub const ACCENT: Color = color!(0x7C6CF6);
-/// Seconde couleur de l'accent (dégradé).
+/// Accent secondaire (dégradé).
 pub const ACCENT_2: Color = color!(0xA855F7);
-/// État actif / succès.
+/// Succès / actif.
 pub const SUCCESS: Color = color!(0x34D399);
-/// État transitoire.
+/// Transitoire / attention.
 pub const WARNING: Color = color!(0xFBBF24);
-/// État d'erreur.
+/// Erreur / danger.
 pub const DANGER: Color = color!(0xF87171);
-/// État neutre.
+/// Neutre.
 pub const NEUTRAL: Color = color!(0x64748B);
+/// Texte inactif / désactivé.
+pub const DISABLED: Color = color!(0x4B5570);
+/// Placeholder d'entrée.
+pub const PLACEHOLDER: Color = color!(0x6B7796);
+/// Scrim de modale.
+pub const SCRIM: Color = color!(0x05080F, 0.78);
+/// Texte sur accent.
+pub const ON_ACCENT: Color = Color::WHITE;
+
+/// Re-exports des tokens purs.
+pub use tokens::{Breakpoint, FontSize, Modal, Radius, Spacing};
+
 
 /// Construit le thème applicatif à partir de notre palette.
-///
-/// Un thème nommé évite que les styles par défaut d'iced (gris neutre) ne
-/// réapparaissent sur un widget que nous n'aurions pas stylé explicitement.
 pub fn theme() -> Theme {
     Theme::custom(
         "n8n-launcher premium".to_string(),
@@ -52,6 +64,7 @@ pub fn theme() -> Theme {
             text: TEXT,
             primary: ACCENT,
             success: SUCCESS,
+            warning: WARNING,
             danger: DANGER,
         },
     )
@@ -67,7 +80,7 @@ pub fn tone_color(tone: StatusTone) -> Color {
     }
 }
 
-/// Dégradé d'accent du bouton principal et de la barre de marque.
+/// Dégradé d'accent du bouton principal.
 pub fn accent_background() -> Background {
     let linear = iced::gradient::Linear::new(0.35_f32)
         .add_stop(0.0, ACCENT)
@@ -75,7 +88,19 @@ pub fn accent_background() -> Background {
     Background::Gradient(Gradient::Linear(linear))
 }
 
-/// Fond général : un dégradé très désaturé donne de la profondeur sans nuire à la lisibilité.
+/// Style de texte atténué (secondaire).
+pub fn muted_text(_theme: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(MUTED),
+    }
+}
+
+/// Style de texte coloré.
+pub fn colored_text(color: Color) -> impl Fn(&Theme) -> iced::widget::text::Style {
+    move |_theme| iced::widget::text::Style { color: Some(color) }
+}
+
+/// Fond général dégradé.
 pub fn app_background(_theme: &Theme) -> container::Style {
     let linear = iced::gradient::Linear::new(1.57_f32)
         .add_stop(0.0, color!(0x0D1426))
@@ -87,7 +112,7 @@ pub fn app_background(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Fond de la barre latérale.
+/// Barre latérale.
 pub fn sidebar(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SIDEBAR)),
@@ -100,27 +125,27 @@ pub fn sidebar(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Surface simple (en-tête, pied de page, panneau de réglage).
+/// Surface simple (panneau, section).
 pub fn surface(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SURFACE)),
         border: iced::Border {
             color: BORDER,
             width: 1.0,
-            radius: 12.0.into(),
+            radius: Radius::LG.into(),
         },
         ..Default::default()
     }
 }
 
-/// Carte workspace : bordure visible et ombre douce.
+/// Carte : bordure + ombre douce.
 pub fn card(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SURFACE)),
         border: iced::Border {
             color: BORDER,
             width: 1.0,
-            radius: 16.0.into(),
+            radius: Radius::CARD.into(),
         },
         shadow: Shadow {
             color: color!(0x000000, 0.35),
@@ -131,7 +156,38 @@ pub fn card(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Pastille d'état : le ton pilote la couleur, jamais le texte du libellé.
+/// Carte modale.
+pub fn modal_card(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(SURFACE)),
+        border: iced::Border {
+            color: BORDER,
+            width: 1.0,
+            radius: Radius::MODAL.into(),
+        },
+        shadow: Shadow {
+            color: color!(0x000000, 0.45),
+            offset: iced::Vector::new(0.0, 12.0),
+            blur_radius: 32.0,
+        },
+        ..Default::default()
+    }
+}
+
+/// Pied de page.
+pub fn footer(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(SIDEBAR)),
+        border: iced::Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Pastille d'état.
 pub fn pill(tone: StatusTone) -> impl Fn(&Theme) -> container::Style {
     let base = tone_color(tone);
     move |_theme| container::Style {
@@ -139,14 +195,29 @@ pub fn pill(tone: StatusTone) -> impl Fn(&Theme) -> container::Style {
         border: iced::Border {
             color: Color { a: 0.45, ..base },
             width: 1.0,
-            radius: 999.0.into(),
+            radius: Radius::PILL.into(),
         },
         text_color: Some(base),
         ..Default::default()
     }
 }
 
-/// Bouton principal (accent en dégradé).
+/// Scrim de modale.
+pub fn scrim(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(SCRIM)),
+        ..Default::default()
+    }
+}
+
+/// Colore une icône vectorielle.
+pub fn icon_style(color: Color) -> impl Fn(&Theme, svg::Status) -> svg::Style {
+    move |_theme, _status| svg::Style { color: Some(color) }
+}
+
+// --- Styles de bouton (réexportés par `components::button`) ------------------
+
+/// Bouton principal (dégradé accent).
 pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     let (alpha, offset) = match status {
         button::Status::Hovered => (0.92, -1.0),
@@ -156,21 +227,22 @@ pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
     };
     button::Style {
         background: Some(accent_background().scale_alpha(alpha)),
-        text_color: Color::WHITE,
+        text_color: ON_ACCENT,
         border: iced::Border {
             color: Color { a: 0.0, ..ACCENT },
             width: 0.0,
-            radius: 10.0.into(),
+            radius: Radius::MD.into(),
         },
         shadow: Shadow {
             color: color!(0x7C6CF6, 0.28),
             offset: iced::Vector::new(0.0, offset),
             blur_radius: 14.0,
         },
+        ..Default::default()
     }
 }
 
-/// Bouton secondaire, discret sur fond sombre.
+/// Bouton secondaire discret.
 pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     let background = match status {
         button::Status::Hovered => Background::Color(SURFACE_HOVER),
@@ -180,21 +252,17 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     };
     button::Style {
         background: Some(background),
-        text_color: if matches!(status, button::Status::Disabled) {
-            MUTED
-        } else {
-            TEXT
-        },
+        text_color: if matches!(status, button::Status::Disabled) { MUTED } else { TEXT },
         border: iced::Border {
             color: BORDER,
             width: 1.0,
-            radius: 9.0.into(),
+            radius: Radius::MD.into(),
         },
         ..Default::default()
     }
 }
 
-/// Bouton de suppression : couleur dangereuse explicite.
+/// Bouton dangereux.
 pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
     let base = match status {
         button::Status::Hovered => color!(0xF87171, 0.24),
@@ -208,39 +276,36 @@ pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
         border: iced::Border {
             color: color!(0xF87171, 0.4),
             width: 1.0,
-            radius: 9.0.into(),
+            radius: Radius::MD.into(),
         },
         ..Default::default()
     }
 }
 
-/// Entrée de texte cohérente avec les surfaces.
+/// Bouton d'entrée texte.
 pub fn input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let focused = matches!(status, text_input::Status::Focused);
+    let focused = matches!(status, text_input::Status::Focused { .. });
     text_input::Style {
-        background: Background::Color(color!(0x0E1424)),
+        background: Background::Color(SIDEBAR),
         border: iced::Border {
             color: if focused { ACCENT } else { BORDER },
             width: if focused { 2.0 } else { 1.0 },
-            radius: 9.0.into(),
+            radius: Radius::MD.into(),
         },
         icon: MUTED,
-        placeholder: color!(0x6B7796),
+        placeholder: PLACEHOLDER,
         value: TEXT,
         selection: color!(0x7C6CF6, 0.4),
     }
 }
 
-/// Colore une icône vectorielle ; les SVG utilisent des pixels opaques.
-pub fn icon_style(color: Color) -> impl Fn(&Theme, svg::Status) -> svg::Style {
-    move |_theme, _status| svg::Style { color: Some(color) }
-}
-
-/// Fond semi-transparent des modales.
-pub fn scrim(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(color!(0x05080F, 0.78))),
-        ..Default::default()
+/// Règle horizontale.
+pub fn rule(_theme: &Theme) -> iced::widget::rule::Style {
+    iced::widget::rule::Style {
+        color: BORDER,
+        radius: 0.0.into(),
+        fill_mode: iced::widget::rule::FillMode::Full,
+        snap: false,
     }
 }
 
@@ -261,6 +326,7 @@ mod tests {
         let theme = theme();
         assert_eq!(theme.palette().background, BG);
         assert_eq!(theme.palette().primary, ACCENT);
+        assert_eq!(theme.palette().warning, WARNING);
     }
 
     #[test]

@@ -12,10 +12,10 @@ descript de build PyInstaller pour « faciliter » une tâche.
 `rust-version = "1.97"`, `[workspace.package] version = "6.0.0"`) avec un seul
 membre, `n8n-launcher`. Le crate hérite sa version (`version.workspace = true`),
 expose une bibliothèque et un binaire `n8n-launcher` avec `--self-test`.
-Features : `default = ["gui"]`, `gui = []` — un build par défaut doit produire un
+Features : `default = ["gui"]`, `gui = []`, `dev-mcp = ["dep:iced-mcp"]` — un build par défaut doit produire un
 binaire capable d'ouvrir une fenêtre, pas un exécutable qui refuse de démarrer.
 
-Dépendances structurantes : `serde`/`serde_json`, `clap` 4, `iced` 0.13 (tokio),
+Dépendances structurantes : `serde`/`serde_json`, `clap` 4, `iced` 0.14 (tokio), `iced-mcp` 0.3 (feature `dev-mcp`),
 `reqwest` (blocking), `rusqlite` (bundled), `bcrypt`, `tracing`, `regex`,
 `tempfile`, `ctrlc`.
 
