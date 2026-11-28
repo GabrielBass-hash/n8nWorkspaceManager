@@ -24,6 +24,16 @@ pub const SEARCH_WORKSPACES: &str = "search-workspaces";
 pub const WORKSPACES_GRID: &str = "workspaces-grid";
 /// Zone contenu scrollable.
 pub const CONTENT_SCROLL: &str = "content-scroll";
+/// Filtre « Tous ».
+pub const FILTER_ALL: &str = "filter-all";
+/// Filtre « Arrêtés ».
+pub const FILTER_STOPPED: &str = "filter-stopped";
+/// Filtre « En marche ».
+pub const FILTER_RUNNING: &str = "filter-running";
+/// Filtre « Démarrage ».
+pub const FILTER_STARTING: &str = "filter-starting";
+/// Filtre « Erreurs ».
+pub const FILTER_ERROR: &str = "filter-error";
 /// Modale suppression.
 pub const MODAL_DELETE: &str = "modal-delete";
 /// Modale création.
@@ -42,6 +52,24 @@ pub const CREATE_MANAGED: &str = "create-managed";
 pub const SEARCH_JOURNAL: &str = "search-journal";
 /// Liste journal.
 pub const JOURNAL_LIST: &str = "journal-list";
+/// Filtre de niveau : tous.
+pub const JOURNAL_LEVEL_ALL: &str = "journal-level-all";
+/// Filtre de niveau : info.
+pub const JOURNAL_LEVEL_INFO: &str = "journal-level-info";
+/// Filtre de niveau : warning.
+pub const JOURNAL_LEVEL_WARN: &str = "journal-level-warn";
+/// Filtre de niveau : erreur.
+pub const JOURNAL_LEVEL_ERROR: &str = "journal-level-error";
+
+// --- Ajout des ids pour le wizard --------------------------------------------
+/// Champ email du wizard.
+pub const WIZARD_EMAIL: &str = "wizard-email";
+/// Champ mot de passe du wizard.
+pub const WIZARD_PASSWORD: &str = "wizard-password";
+/// Champ dossier de travail du wizard.
+pub const WIZARD_DIR: &str = "wizard-dir";
+/// Bouton « Terminer la configuration ».
+pub const WIZARD_FINISH: &str = "wizard-finish";
 
 // --- Réglages ----------------------------------------------------------------
 /// Token GitHub.

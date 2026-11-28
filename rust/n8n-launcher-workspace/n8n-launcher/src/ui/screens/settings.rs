@@ -28,6 +28,8 @@ pub struct State {
     pub checking_updates: bool,
     /// Version pinned signée (informatif).
     pub signed_only: bool,
+    /// Panneau « Mises à jour » déplié par défaut (progressive disclosure).
+    pub updates_open: bool,
 }
 
 impl Default for State {
@@ -41,6 +43,7 @@ impl Default for State {
             update_error: None,
             checking_updates: false,
             signed_only: true,
+            updates_open: true,
         }
     }
 }
@@ -60,6 +63,8 @@ pub enum SettingsMessage {
     OpenRelease,
     /// Toggle release signée (informatif).
     SignedOnly(bool),
+    /// Basculer l'affichage du panneau mises à jour.
+    ToggleUpdates,
 }
 
 /// Pur.
@@ -71,6 +76,7 @@ pub fn update(state: &mut State, message: &SettingsMessage) {
         SettingsMessage::CheckUpdates => {}
         SettingsMessage::OpenRelease => {}
         SettingsMessage::SignedOnly(v) => state.signed_only = *v,
+        SettingsMessage::ToggleUpdates => state.updates_open = !state.updates_open,
     }
 }
 
@@ -129,8 +135,9 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
             .spacing(Spacing::MD - 2.0)
             .into(),
         ),
-        components::section::<Message>(
+        components::collapsible_section::<Message>(
             "Mises à jour",
+            state.updates_open,
             column![
                 components::labeled::<Message>("Version installée", state.update_current.clone()),
                 components::labeled::<Message>("Dernière version", latest),
@@ -159,6 +166,7 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
             ]
             .spacing(Spacing::MD - 2.0)
             .into(),
+            Message::Settings(SettingsMessage::ToggleUpdates),
         ),
     ]
     .spacing(Spacing::LG - 2.0)

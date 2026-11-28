@@ -11,7 +11,7 @@ use iced::widget::{button, column, container, row, scrollable, text, Space};
 use iced::{Element, Length, Task};
 
 use crate::core::config::ConfigStore;
-use crate::core::first_launch;
+use crate::core::first_launch::{self, validate_password};
 use crate::docker::manager::DockerManager;
 use crate::ui::components;
 use crate::ui::icons::Icon;
@@ -33,6 +33,8 @@ pub struct State {
     pub error: Option<String>,
     /// Opération en cours.
     pub busy: bool,
+    /// Le formulaire est-il actuellement valide (calculé à chaque saisie).
+    pub form_valid: bool,
     /// Drapeau de complétion (lu après `run()`).
     pub completed: Arc<AtomicBool>,
     /// Fenêtre.
@@ -59,9 +61,18 @@ pub enum WizardMessage {
 /// Met à jour le wizard.
 pub fn update(state: &mut State, message: WizardMessage) -> Task<WizardMessage> {
     match message {
-        WizardMessage::EmailChanged(v) => state.email = v,
-        WizardMessage::PasswordChanged(v) => state.password = v,
-        WizardMessage::DirChanged(v) => state.work_dir = v,
+        WizardMessage::EmailChanged(v) => {
+            state.email = v;
+            state.form_valid = compute_form_valid(&state.email, &state.password, &state.work_dir);
+        }
+        WizardMessage::PasswordChanged(v) => {
+            state.password = v;
+            state.form_valid = compute_form_valid(&state.email, &state.password, &state.work_dir);
+        }
+        WizardMessage::DirChanged(v) => {
+            state.work_dir = v;
+            state.form_valid = compute_form_valid(&state.email, &state.password, &state.work_dir);
+        }
         WizardMessage::WindowReady(id) => state.window_id = id,
         WizardMessage::Submit => {
             if state.busy {
@@ -103,6 +114,36 @@ pub fn update(state: &mut State, message: WizardMessage) -> Task<WizardMessage> 
     Task::none()
 }
 
+/// Le formulaire est-il actuellement prêt à être soumis ?
+fn compute_form_valid(email: &str, password: &str, work_dir: &str) -> bool {
+    !email.trim().is_empty()
+        && email.contains('@')
+        && validate_password(password).is_ok()
+        && !work_dir.trim().is_empty()
+}
+
+/// Les règles du mot de passe, évaluées pour l'affichage inline (coches dynamiques).
+fn password_rules(password: &str) -> [bool; 3] {
+    [
+        (8..=64).contains(&password.len()),
+        password.chars().any(|c| c.is_ascii_digit()),
+        password.chars().any(|c| c.is_ascii_uppercase()),
+    ]
+}
+
+/// Une règle de mot de passe affichée avec une coche dynamique.
+fn rule_line<'a>(label: &'a str, ok: bool) -> Element<'a, WizardMessage> {
+    let icon = if ok { Icon::Check } else { Icon::Clock };
+    let color = if ok { theme::SUCCESS } else { theme::MUTED };
+    row![
+        components::icon::<WizardMessage>(icon, FontSize::SM - 1.0, color),
+        text(label).size(FontSize::SM - 1.0).style(theme::colored_text(color)),
+    ]
+    .spacing(Spacing::XS)
+    .align_y(iced::alignment::Vertical::Center)
+    .into()
+}
+
 /// Vue wizard.
 pub fn view(state: &State) -> Element<'_, WizardMessage> {
     let error = if let Some(err) = &state.error {
@@ -120,6 +161,17 @@ pub fn view(state: &State) -> Element<'_, WizardMessage> {
         Element::from(Space::new().height(0))
     };
 
+    let rules = password_rules(&state.password);
+    let password_hints = column![
+        rule_line("8 à 64 caractères", rules[0]),
+        rule_line("Au moins un chiffre", rules[1]),
+        rule_line("Au moins une majuscule", rules[2]),
+    ]
+    .spacing(Spacing::XS);
+
+    let finish_label = if state.busy { "Vérification…" } else { "Terminer la configuration" };
+    let finish_enabled = !state.busy && state.form_valid;
+
     let card = container(
         column![
             row![
@@ -135,13 +187,39 @@ pub fn view(state: &State) -> Element<'_, WizardMessage> {
             .spacing(FontSize::BASE)
             .align_y(iced::alignment::Vertical::Center),
             Space::new().height(Spacing::LG),
-            field("Email propriétaire", &state.email, "vous@exemple.com", false, WizardMessage::EmailChanged),
-            field("Mot de passe n8n", &state.password, "8 caractères minimum, chiffre et majuscule", true, WizardMessage::PasswordChanged),
-            field("Dossier de travail", &state.work_dir, "~/.n8n-launcher/work", false, WizardMessage::DirChanged),
+            field(
+                "Email propriétaire",
+                &state.email,
+                "vous@exemple.com",
+                false,
+                WizardMessage::EmailChanged,
+                Some(crate::ui::ids::WIZARD_EMAIL),
+            ),
+            field(
+                "Mot de passe n8n",
+                &state.password,
+                "8 caractères minimum, chiffre et majuscule",
+                true,
+                WizardMessage::PasswordChanged,
+                Some(crate::ui::ids::WIZARD_PASSWORD),
+            ),
+            password_hints,
+            field(
+                "Dossier de travail",
+                &state.work_dir,
+                "~/.n8n-launcher/work",
+                false,
+                WizardMessage::DirChanged,
+                Some(crate::ui::ids::WIZARD_DIR),
+            ),
             Space::new().height(Spacing::SM - 2.0),
             error,
-            button(text(if state.busy { "Vérification…" } else { "Terminer la configuration" }).size(FontSize::BASE))
-                .on_press_maybe(if state.busy { None } else { Some(WizardMessage::Submit) })
+            button(text(finish_label).size(FontSize::BASE))
+                .on_press_maybe(if finish_enabled {
+                    Some(WizardMessage::Submit)
+                } else {
+                    None
+                })
                 .padding([Spacing::MD, Spacing::XL - 4.0])
                 .style(theme::primary_button),
         ]
@@ -166,15 +244,21 @@ fn field<'a>(
     placeholder: &'a str,
     secure: bool,
     on_input: fn(String) -> WizardMessage,
+    id: Option<&'static str>,
 ) -> Element<'a, WizardMessage> {
+    let input = iced::widget::text_input(placeholder, value)
+        .on_input(on_input)
+        .secure(secure)
+        .size(FontSize::BASE + 1.0)
+        .padding(Spacing::MD)
+        .style(theme::input_style);
+    let input: Element<'a, WizardMessage> = match id {
+        Some(id) => container(input).id(id).into(),
+        None => input.into(),
+    };
     column![
         text(label).size(FontSize::MD).style(theme::muted_text),
-        iced::widget::text_input(placeholder, value)
-            .on_input(on_input)
-            .secure(secure)
-            .size(FontSize::BASE + 1.0)
-            .padding(Spacing::MD)
-            .style(theme::input_style),
+        input,
     ]
     .spacing(Spacing::SM - 2.0)
     .into()
@@ -207,7 +291,7 @@ pub fn prompt(
         .to_string_lossy()
         .to_string();
 
-    iced::application(
+    let app = iced::application(
         move || {
             let state = State {
                 store: wizard_store.clone(),
@@ -217,6 +301,7 @@ pub fn prompt(
                 work_dir: work_dir.clone(),
                 error: None,
                 busy: false,
+                form_valid: false,
                 completed: wizard_completed.clone(),
                 window_id: None,
             };
@@ -227,9 +312,41 @@ pub fn prompt(
     )
     .title("n8n-launcher — configuration")
     .theme(|_: &State| theme::theme())
-    .window(window)
-    .run()
-    .map_err(|e| anyhow::anyhow!("wizard failed: {e}"))?;
+    .window(window);
+
+    app.run().map_err(|e| anyhow::anyhow!("wizard failed: {e}"))?;
 
     Ok(completed.load(Ordering::SeqCst))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_form_valid() {
+        // Tout vide → invalide.
+        assert!(!compute_form_valid("", "", ""));
+        // Email invalide → invalide même si le reste est bon.
+        assert!(!compute_form_valid("pasunemail", "Abcdef12", "/tmp"));
+        // Mot de passe trop court → invalide.
+        assert!(!compute_form_valid("a@b.c", "Ab1", "/tmp"));
+        // Mot de passe sans chiffre → invalide.
+        assert!(!compute_form_valid("a@b.c", "Abcdefgh", "/tmp"));
+        // Mot de passe sans majuscule → invalide.
+        assert!(!compute_form_valid("a@b.c", "abcdef12", "/tmp"));
+        // Tout valide → valide.
+        assert!(compute_form_valid("a@b.c", "Abcdef12", "/tmp"));
+        // Dossier vide → invalide.
+        assert!(!compute_form_valid("a@b.c", "Abcdef12", ""));
+    }
+
+    #[test]
+    fn test_password_rules() {
+        assert_eq!(password_rules(""), [false, false, false]);
+        assert_eq!(password_rules("Ab1"), [false, true, true]); // trop court
+        assert_eq!(password_rules("abcdef12"), [true, true, false]); // pas de majuscule
+        assert_eq!(password_rules("Abcdefgh"), [true, false, true]); // pas de chiffre
+        assert_eq!(password_rules("Abcdef12"), [true, true, true]); // tout bon
+    }
 }

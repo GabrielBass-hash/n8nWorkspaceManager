@@ -169,18 +169,11 @@ fn pending_delete(state: &LauncherState) -> Option<(&str, &str)> {
 
 fn footer(state: &LauncherState) -> Element<'_, Message> {
     let notice: Element<'_, Message> = match &state.notice {
-        Some(notice) => row![
-            components::icon::<Message>(
-                if notice.error { Icon::Warning } else { Icon::Check },
-                FontSize::BASE - 1.0,
-                if notice.error { theme::DANGER } else { theme::SUCCESS },
-            ),
-            text(notice.text.clone())
-                .size(FontSize::SM - 1.0)
-                .style(theme::colored_text(if notice.error { theme::DANGER } else { theme::SUCCESS })),
-        ]
-        .spacing(Spacing::SM - 1.0)
-        .into(),
+        Some(notice) => components::toast::<Message>(
+            if notice.error { components::toast::ToastKind::Error } else { components::toast::ToastKind::Success },
+            &notice.text,
+            None,
+        ),
         None => text("Prêt").size(FontSize::SM - 1.0).style(theme::muted_text).into(),
     };
 

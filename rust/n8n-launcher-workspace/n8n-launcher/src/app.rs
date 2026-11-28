@@ -372,15 +372,21 @@ fn directory_name(name: &str) -> String {
 
 fn journal_task(state: &LauncherState, query: String) -> iced::Task<Message> {
     let Some(monitor) = state.monitor.clone() else { return iced::Task::none() };
+    let level = state.journal.level.clone();
     blocking(move || {
-        let events = if query.trim().is_empty() {
-            monitor.latest_events(200)
-        } else {
-            monitor.search_events(Some(&query), None, None, None, None, Some(200)).map(|mut e| {
+        let events = monitor
+            .search_events(
+                if query.trim().is_empty() { None } else { Some(&query) },
+                None,
+                level.as_deref(),
+                None,
+                None,
+                Some(200),
+            )
+            .map(|mut e| {
                 e.reverse();
                 e
-            })
-        };
+            });
         match events {
             Ok(events) => Message::JournalLoaded(events),
             Err(err) => Message::Notice(format!("Journal indisponible : {err}"), true),
@@ -438,6 +444,10 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                     return journal_task(state, q.clone());
                 }
                 JournalMessage::Refresh => {
+                    return journal_task(state, state.journal.query.clone());
+                }
+                JournalMessage::LevelChanged(_) => {
+                    screens::journal::update(&mut state.journal, &msg);
                     return journal_task(state, state.journal.query.clone());
                 }
             }

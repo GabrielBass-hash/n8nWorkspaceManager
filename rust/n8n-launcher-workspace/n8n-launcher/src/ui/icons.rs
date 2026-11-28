@@ -27,6 +27,7 @@ pub enum Icon {
     Folder,
     Close,
     Clock,
+    Chevron,
 }
 
 impl Icon {
@@ -51,6 +52,7 @@ impl Icon {
             Self::Folder => include_bytes!("../../assets/icons/folder.svg"),
             Self::Close => include_bytes!("../../assets/icons/close.svg"),
             Self::Clock => include_bytes!("../../assets/icons/clock.svg"),
+            Self::Chevron => include_bytes!("../assets/icons/chevron.svg"),
         }
     }
 }
@@ -87,6 +89,7 @@ mod tests {
             Icon::Folder,
             Icon::Close,
             Icon::Clock,
+            Icon::Chevron,
         ];
         for item in all {
             let bytes = item.bytes();

@@ -3,7 +3,7 @@
 //! Découplage total : la vue n'appelle ni manager, ni disque, ni réseau ;
 //! la sélection/filtrage pur est ici, les effets sont émis en `Message`.
 
-use iced::widget::{button, column, row, text, Space};
+use iced::widget::{button, column, container, row, text, Space};
 use iced::{Element, Length};
 
 use crate::app::Message;
@@ -158,14 +158,20 @@ pub fn view<'a>(
     .align_y(iced::alignment::Vertical::Center);
 
     let mut filters = row![search].spacing(Spacing::SM).align_y(iced::alignment::Vertical::Center);
-    for (label, state_filter) in FILTERS {
-        let active = state.filter == state_filter;
-        filters = filters.push(
-            button(text(label).size(FontSize::SM - 1.0))
-                .on_press(Message::Workspaces(WorkspaceMessage::FilterChanged(state_filter)))
-                .padding([Spacing::SM - 1.0, Spacing::MD])
-                .style(components::button::filter_style(active)),
-        );
+    let filter_ids: &[&str] = &[
+        crate::ui::ids::FILTER_ALL,
+        crate::ui::ids::FILTER_STOPPED,
+        crate::ui::ids::FILTER_RUNNING,
+        crate::ui::ids::FILTER_STARTING,
+        crate::ui::ids::FILTER_ERROR,
+    ];
+    for ((label, state_filter), filter_id) in FILTERS.iter().zip(filter_ids.iter()) {
+        let active = state.filter == *state_filter;
+        let btn = button(text(*label).size(FontSize::SM - 1.0))
+            .on_press(Message::Workspaces(WorkspaceMessage::FilterChanged(*state_filter)))
+            .padding([Spacing::SM - 1.0, Spacing::MD])
+            .style(components::button::filter_style(active));
+        filters = filters.push(container(btn).id(*filter_id));
     }
     page = page.push(filters);
 

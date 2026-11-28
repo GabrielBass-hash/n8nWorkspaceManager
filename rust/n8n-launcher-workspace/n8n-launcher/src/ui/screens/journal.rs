@@ -1,6 +1,6 @@
 //! Écran **Journal** : recherche + liste d'événements.
 
-use iced::widget::{column, container, row, text, Space};
+use iced::widget::{button, column, container, row, text, Space};
 use iced::{Element, Length};
 
 use crate::app::Message;
@@ -15,6 +15,8 @@ use crate::workspaces::status::StatusTone;
 pub struct State {
     /// Requête de recherche.
     pub query: String,
+    /// Filtre de niveau (None = tous).
+    pub level: Option<String>,
     /// Événements chargés.
     pub events: Vec<Event>,
 }
@@ -24,6 +26,8 @@ pub struct State {
 pub enum JournalMessage {
     /// Requête modifiée.
     QueryChanged(String),
+    /// Niveau de gravité filtré (None = tous).
+    LevelChanged(Option<String>),
     /// Actualiser.
     Refresh,
 }
@@ -32,9 +36,18 @@ pub enum JournalMessage {
 pub fn update(state: &mut State, message: &JournalMessage) {
     match message {
         JournalMessage::QueryChanged(q) => state.query = q.clone(),
+        JournalMessage::LevelChanged(l) => state.level = l.clone(),
         JournalMessage::Refresh => {}
     }
 }
+
+/// Niveaux proposés pour le filtre (libellé humain, valeur stockée dans l'événement).
+const LEVEL_FILTERS: &[(&str, &str)] = &[
+    ("Tous", ""),
+    ("Info", "INFO"),
+    ("Warning", "WARNING"),
+    ("Erreur", "ERREUR"),
+];
 
 /// Vue Journal.
 pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
@@ -49,8 +62,36 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
     .spacing(Spacing::SM)
     .align_y(iced::alignment::Vertical::Center);
 
-    let rows: Vec<Element<'a, Message>> = state
+    // Filtres de niveau (chips) — progressive disclosure, un clic.
+    let mut filters = row![].spacing(Spacing::SM).align_y(iced::alignment::Vertical::Center);
+    for (label, value) in LEVEL_FILTERS {
+        let active = state.level.as_deref() == Some(*value);
+        let id = match *value {
+            "" => crate::ui::ids::wid(crate::ui::ids::JOURNAL_LEVEL_ALL),
+            "INFO" => crate::ui::ids::wid(crate::ui::ids::JOURNAL_LEVEL_INFO),
+            "WARNING" => crate::ui::ids::wid(crate::ui::ids::JOURNAL_LEVEL_WARN),
+            "ERREUR" => crate::ui::ids::wid(crate::ui::ids::JOURNAL_LEVEL_ERROR),
+            _ => continue,
+        };
+        let btn = button(text(*label).size(FontSize::SM - 1.0))
+            .on_press(Message::Journal(JournalMessage::LevelChanged(
+                if value.is_empty() { None } else { Some(value.to_string()) },
+            )))
+            .padding([Spacing::SM - 1.0, Spacing::MD])
+            .style(components::button::filter_style(active));
+        filters = filters.push(container(btn).id(id));
+    }
+
+    // Événements filtrés par niveau (côté vue, réponse immédiate).
+    let filtered: Vec<&Event> = state
         .events
+        .iter()
+        .filter(|e| {
+            state.level.as_deref().map_or(true, |l| e.level.eq_ignore_ascii_case(l))
+        })
+        .collect();
+
+    let rows: Vec<Element<'a, Message>> = filtered
         .iter()
         .map(|event| {
             let is_error =
@@ -87,6 +128,7 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
 
     column![
         row![search, Space::new().width(Length::Fill)].spacing(Spacing::MD),
+        filters,
         Space::new().height(Spacing::MD),
         list,
     ]
@@ -121,5 +163,23 @@ mod update_tests {
         let mut state = State::default();
         update(&mut state, &JournalMessage::QueryChanged("x".into()));
         assert_eq!(state.query, "x");
+    }
+
+    #[test]
+    fn test_level_filter() {
+        let mut state = State::default();
+        state.events = vec![
+            Event::new("a".into(), "INFO".into(), "m".into()),
+            Event::new("b".into(), "ERREUR".into(), "m".into()),
+        ];
+        update(&mut state, &JournalMessage::LevelChanged(Some("ERREUR".into())));
+        assert_eq!(state.level, Some("ERREUR".into()));
+        let kept: Vec<_> = state
+            .events
+            .iter()
+            .filter(|e| state.level.as_deref().map_or(true, |l| e.level.eq_ignore_ascii_case(l)))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "b");
     }
 }
