@@ -319,6 +319,8 @@ pub enum Message {
     WindowReady(Option<iced::window::Id>),
     /// Fermeture demandée.
     CloseRequested,
+    /// Touche clavier pressée (navigation clavier).
+    KeyPressed(iced::keyboard::Key),
     /// Notice (texte, erreur).
     Notice(String, bool),
     /// Naviguer.
@@ -463,6 +465,29 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
 
         // --- Écran Réglages ------------------------------------------------
         Message::Settings(msg) => return update_settings(state, msg),
+        Message::KeyPressed(key) => {
+            match key {
+                iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => {
+                    if state.workspaces_screen.show_create {
+                        return update_workspaces(state, WorkspaceMessage::CancelCreate);
+                    }
+                    if state.workspaces_screen.pending_delete.is_some() {
+                        return update_workspaces(state, WorkspaceMessage::CancelDelete);
+                    }
+                }
+                iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter) => {
+                    if state.workspaces_screen.show_create {
+                        let name_valid = !state.workspaces_screen.create_name.trim().is_empty();
+                        let port_valid = state.workspaces_screen.create_port.trim().is_empty()
+                            || state.workspaces_screen.create_port.trim().parse::<u16>().is_ok();
+                        if name_valid && port_valid {
+                            return update_workspaces(state, WorkspaceMessage::SubmitCreate);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         Message::TokenSaved(result) => match result {
             Ok(cleared) => {
                 state.settings.token_input.clear();
@@ -691,6 +716,12 @@ pub fn subscription(_state: &LauncherState) -> iced::Subscription<Message> {
     iced::Subscription::batch([
         iced::time::every(Duration::from_millis(SIGNAL_TICK_MS)).map(|_| Message::Tick),
         iced::window::close_requests().map(|_| Message::CloseRequested),
+        iced::event::listen_with(|event, _status, _cache| match event {
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
+                Some(Message::KeyPressed(key))
+            }
+            _ => None,
+        }),
     ])
 }
 
