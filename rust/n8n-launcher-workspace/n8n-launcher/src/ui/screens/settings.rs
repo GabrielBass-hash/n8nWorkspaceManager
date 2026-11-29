@@ -83,9 +83,9 @@ pub fn update(state: &mut State, message: &SettingsMessage) {
 /// Vue Réglages.
 pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
     let token_hint = if state.token_present {
-        "Un token est enregistré (masqué)."
+        "Un token GitHub est enregistré (masqué). Modifiez-le ci-dessous si nécessaire."
     } else {
-        "Aucun token enregistré. La découverte automatique n'est pas disponible."
+        "Aucun token GitHub enregistré. Saisissez votre token personnel ci-dessous pour activer la publication vers vos dépôts distants."
     };
 
     let token_row = row![
