@@ -44,19 +44,27 @@ fn sidebar(state: &LauncherState) -> Element<'_, Message> {
     for (icon, label, target) in nav_items {
         let active = state.screen == target;
         let color = if active { theme::ACCENT } else { theme::MUTED };
+        let nav_id = match target {
+            Screen::Workspaces => crate::ui::ids::NAV_WORKSPACES,
+            Screen::Journal => crate::ui::ids::NAV_JOURNAL,
+            Screen::Settings => crate::ui::ids::NAV_SETTINGS,
+        };
         nav = nav.push(
-            button(
-                row![
-                    components::icon::<Message>(icon, FontSize::BASE + 2.0, color),
-                    text(label).size(FontSize::BASE),
-                ]
-                .spacing(Spacing::MD)
-                .align_y(iced::alignment::Vertical::Center),
+            container(
+                button(
+                    row![
+                        components::icon::<Message>(icon, FontSize::BASE + 2.0, color),
+                        text(label).size(FontSize::BASE),
+                    ]
+                    .spacing(Spacing::MD)
+                    .align_y(iced::alignment::Vertical::Center),
+                )
+                .on_press(Message::Navigate(target))
+                .width(Length::Fill)
+                .padding([Spacing::MD - 1.0, Spacing::MD])
+                .style(components::button::nav_style(active)),
             )
-            .on_press(Message::Navigate(target))
-            .width(Length::Fill)
-            .padding([Spacing::MD - 1.0, Spacing::MD])
-            .style(components::button::nav_style(active)),
+            .id(nav_id),
         );
     }
 
