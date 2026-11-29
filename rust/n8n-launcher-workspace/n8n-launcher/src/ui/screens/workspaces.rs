@@ -38,6 +38,12 @@ pub struct State {
     pub create_dir: String,
     /// Base Postgres managée.
     pub create_managed: bool,
+    /// Dernier port utilisé (pré-remplissage intelligent).
+    pub last_port: String,
+    /// Dernier dossier utilisé (pré-remplissage intelligent).
+    pub last_dir: String,
+    /// Dernière option Postgres (pré-remplissage intelligent).
+    pub last_managed: bool,
 }
 
 impl State {
@@ -91,6 +97,14 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
         WorkspaceMessage::NewWorkspace => {
             state.show_create = true;
             state.reset_create();
+            // Pré-remplissage intelligent avec les derniers choix.
+            if state.create_port.is_empty() && !state.last_port.is_empty() {
+                state.create_port = state.last_port.clone();
+            }
+            if state.create_dir.is_empty() && !state.last_dir.is_empty() {
+                state.create_dir = state.last_dir.clone();
+            }
+            state.create_managed = state.last_managed;
         }
         WorkspaceMessage::CancelCreate => {
             state.show_create = false;

@@ -619,6 +619,10 @@ fn submit_create(state: &mut LauncherState) -> iced::Task<Message> {
     }
     let dir_input = state.workspaces_screen.create_dir.trim().to_string();
     let managed = state.workspaces_screen.create_managed;
+    // Mémorise les derniers choix pour pré-remplissage intelligent.
+    state.workspaces_screen.last_port = state.workspaces_screen.create_port.trim().to_string();
+    state.workspaces_screen.last_dir = dir_input.clone();
+    state.workspaces_screen.last_managed = managed;
     state.workspaces_screen.creating = true;
     blocking(move || {
         let work_dir = store.load().ok().map(|config| config.work_dir).unwrap_or_else(|| PathBuf::from("."));
