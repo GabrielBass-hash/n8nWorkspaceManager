@@ -120,7 +120,11 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
     let list: Element<'a, Message> = if rows.is_empty() {
         components::empty_state::<Message>(
             "Journal vide",
-            "Les actions du lanceur apparaîtront ici au fur et à mesure.",
+            "Effectuez une action (démarrer, arrêter, créer…) pour voir les événements ici.",
+            Some((
+                "Actualiser",
+                Message::Journal(JournalMessage::Refresh),
+            )),
         )
     } else {
         column(rows).spacing(Spacing::SM).into()

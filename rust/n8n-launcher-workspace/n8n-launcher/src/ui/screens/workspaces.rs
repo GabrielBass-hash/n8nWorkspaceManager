@@ -214,12 +214,20 @@ pub fn view<'a>(
         if workspaces.is_empty() {
             page = page.push(components::empty_state::<Message>(
                 "Aucun workspace pour le moment",
-                "Cliquez sur « Nouveau » pour créer votre première instance n8n.",
+                "Démarrez votre première instance n8n en un clic.",
+                Some((
+                    "Créer un workspace",
+                    Message::Workspaces(WorkspaceMessage::NewWorkspace),
+                )),
             ));
         } else {
             page = page.push(components::empty_state::<Message>(
                 "Aucun résultat",
                 "Essayez un autre terme de recherche ou un autre filtre.",
+                Some((
+                    "Réinitialiser",
+                    Message::Workspaces(WorkspaceMessage::SearchChanged("".to_string())),
+                )),
             ));
         }
     } else {
