@@ -295,12 +295,14 @@ fn card_view<'a>(ws: &'a Workspace, busy_set: &std::collections::HashSet<String>
     let info = status::status_for(ws.state);
     let busy = busy_set.contains(&ws.id);
 
-    // Pastille d'état cliquable si action primaire.
+    // Action primaire : bouton état bien visible (ghost) quand une action est disponible.
     let status_pill: Element<'a, Message> = match status::primary_action(ws.state) {
-        Some(action) if !busy => button(components::pill::<Message>(info.label.clone(), info.tone))
-            .on_press(action_message(action, &ws.id))
-            .style(components::button::bare_button)
-            .into(),
+        Some(action) if !busy => button(
+            text(info.label.clone()).size(FontSize::SM - 1.0),
+        )
+        .on_press(action_message(action, &ws.id))
+        .style(components::button::ButtonKind::Ghost.style_fn())
+        .into(),
         _ => components::pill::<Message>(info.label.clone(), info.tone),
     };
 
