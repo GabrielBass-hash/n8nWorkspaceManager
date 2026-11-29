@@ -172,6 +172,7 @@ fn footer(state: &LauncherState) -> Element<'_, Message> {
         Some(notice) => components::toast::<Message>(
             if notice.error { components::toast::ToastKind::Error } else { components::toast::ToastKind::Success },
             &notice.text,
+            notice.action.as_ref().map(|m| ("Annuler", m.clone())),
             None,
         ),
         None => text("Prêt").size(FontSize::SM - 1.0).style(theme::muted_text).into(),

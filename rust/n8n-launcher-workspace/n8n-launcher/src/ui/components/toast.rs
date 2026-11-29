@@ -6,7 +6,7 @@
 
 use iced::widget::{container, text};
 use iced::widget::Column;
-use iced::{Element, Length};
+use iced::{Alignment, Element, Length};
 
 use crate::ui::theme::{self, FontSize, Spacing};
 
@@ -51,30 +51,81 @@ pub fn toast_style(kind: ToastKind) -> container::Style {
 }
 
 /// Toast : message bref, non bloquant, avec action optionnelle (ex. « Annuler »).
+///
+/// `action` affiche un bouton secondaire à droite du message.
+/// `progress` affiche une barre de compte à rebours (0.0 à 1.0) sous le message.
 pub fn toast<'a, Message: Clone + 'static>(
     kind: ToastKind,
     message: &'a str,
     action: Option<(&'a str, Message)>,
+    progress: Option<f32>,
 ) -> Element<'a, Message> {
-    let content = match action {
-        Some((label, msg)) => Column::new()
-            .spacing(Spacing::XS)
-            .push(text(message).size(FontSize::SM).style(theme::muted_text))
-            .push(if kind == ToastKind::Error {
-                crate::ui::components::button::danger::<Message>(label, msg)
-            } else {
-                crate::ui::components::button::ghost::<Message>(label, msg)
-            }),
-        None => Column::new()
-            .spacing(Spacing::XS)
-            .push(text(message).size(FontSize::SM).style(theme::muted_text)),
-    };
+    let mut content = Column::new()
+        .spacing(Spacing::XS)
+        .push(text(message).size(FontSize::SM).style(theme::muted_text));
+
+    if let Some((label, msg)) = action {
+        let btn = if kind == ToastKind::Error {
+            crate::ui::components::button::danger::<Message>(label, msg)
+        } else {
+            crate::ui::components::button::ghost::<Message>(label, msg)
+        };
+        content = content.push(btn);
+    }
+
+    if let Some(p) = progress {
+        content = content.push(
+            container(
+                container(
+                    container(progress_bar(p))
+                        .width(Length::Fixed(120.0))
+                        .height(Length::Fixed(4.0)),
+                )
+                .width(Length::Fill),
+            )
+            .padding([Spacing::SM, 0.0]),
+        );
+    }
 
     container(content)
         .padding(Spacing::SM)
         .width(Length::Shrink)
+        .align_x(Alignment::Center)
         .style(move |_theme| toast_style(kind))
         .into()
+}
+
+/// Barre de progression miniature pour le compte à rebours du toast.
+fn progress_bar<'a, Message: Clone + 'static>(p: f32) -> Element<'a, Message> {
+    let p = p.clamp(0.0, 1.0);
+    let fill_width = 120.0 * p;
+
+    container(
+        container(text(""))
+            .width(Length::Fixed(fill_width))
+            .height(Length::Fixed(4.0))
+            .style(move |_theme| container::Style {
+                background: Some(iced::Background::Color(theme::SUCCESS)),
+                border: iced::Border {
+                    color: iced::Color { a: 0.0, ..theme::SUCCESS },
+                    width: 0.0,
+                    radius: theme::Radius::SM.into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .width(Length::Fixed(120.0))
+    .height(Length::Fixed(4.0))
+    .style(move |_theme| container::Style {
+        background: Some(iced::Background::Color(iced::Color { a: 0.25, ..theme::SUCCESS })),
+        border: iced::Border {
+            color: iced::Color { a: 0.0, ..theme::SUCCESS },
+            width: 0.0,
+            radius: theme::Radius::SM.into(),
+        },
+        ..Default::default()
+    })
+    .into()
 }
 
 #[cfg(test)]
@@ -94,5 +145,12 @@ mod tests {
         assert!(toast_style(ToastKind::Success).background.is_some());
         assert!(toast_style(ToastKind::Warning).background.is_some());
         assert!(toast_style(ToastKind::Error).background.is_some());
+    }
+
+    #[test]
+    fn test_progress_clamped() {
+        // progress_bar ne doit pas paniquer avec des valeurs hors bornes.
+        let _ = progress_bar::<()>(-0.5);
+        let _ = progress_bar::<()>(2.0);
     }
 }

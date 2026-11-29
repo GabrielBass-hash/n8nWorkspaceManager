@@ -203,6 +203,8 @@ pub struct Notice {
     pub created: Instant,
     /// Erreur ?
     pub error: bool,
+    /// Action d'annulation optionnelle (bouton « Annuler » dans le toast).
+    pub action: Option<Message>,
 }
 
 /// État racine (services + routage + état par écran).
@@ -291,7 +293,12 @@ impl LauncherState {
     }
 
     fn notify(&mut self, text: String, error: bool) {
-        self.notice = Some(Notice { text, created: Instant::now(), error });
+        self.notice = Some(Notice { text, created: Instant::now(), error, action: None });
+    }
+
+    /// Notice avec une action d'annulation (bouton « Annuler » dans le toast).
+    fn notify_with_action(&mut self, text: String, error: bool, action: Message) {
+        self.notice = Some(Notice { text, created: Instant::now(), error, action: Some(action) });
     }
 
     fn record(&self, name: &str, message: &str, level: &str) {
@@ -487,7 +494,24 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             match result {
                 Ok(()) => {
                     let text = format!("{verb} de {id} terminé");
-                    state.notify(text.clone(), false);
+                    // Arrêt réversible : toast avec « Annuler » pour redémarrer.
+                    if verb == "Arrêt" {
+                        let previous_state = state
+                            .workspaces
+                            .iter()
+                            .find(|w| w.id == id)
+                            .map(|w| w.state)
+                            .unwrap_or(WorkspaceState::STOPPED);
+                        state.workspaces_screen.last_reversible_op =
+                            Some((WorkspaceAction::Stop, id.clone(), previous_state));
+                        state.notify_with_action(
+                            text.clone(),
+                            false,
+                            Message::Workspaces(WorkspaceMessage::UndoWorkspaceOp),
+                        );
+                    } else {
+                        state.notify(text.clone(), false);
+                    }
                     state.record("workspace.action", &text, "INFO");
                 }
                 Err(err) => {
@@ -543,6 +567,19 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                     iced::Task::none()
                 }
             };
+        }
+        WorkspaceMessage::UndoWorkspaceOp => {
+            // Annuler la dernière opération réversible (ex. redémarrer après un arrêt).
+            if let Some((action, id, _)) = state.workspaces_screen.last_reversible_op.take() {
+                match action {
+                    WorkspaceAction::Stop => {
+                        state.workspaces_screen.busy.insert(id.clone());
+                        return open_workspace(state, id);
+                    }
+                    _ => {}
+                }
+            }
+            return iced::Task::none();
         }
         _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
     }

@@ -28,6 +28,8 @@ pub struct State {
     pub show_create: bool,
     /// Création en cours.
     pub creating: bool,
+    /// Opération réversible en attente d'annulation (action, id, état avant).
+    pub last_reversible_op: Option<(WorkspaceAction, String, WorkspaceState)>,
     /// Formulaire de création.
     pub create_name: String,
     /// Port de création.
@@ -77,6 +79,8 @@ pub enum WorkspaceMessage {
     ConfirmDelete(String),
     /// Ouvrir / arrêter.
     Action(WorkspaceAction, String),
+    /// Annuler la dernière opération réversible (stop/start).
+    UndoWorkspaceOp,
 }
 
 /// Applique un message local (les effets longs sont gérés par `app`).
@@ -101,6 +105,9 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
         WorkspaceMessage::CancelDelete => state.pending_delete = None,
         WorkspaceMessage::ConfirmDelete(_) => state.pending_delete = None,
         WorkspaceMessage::Action(_, _) => {}
+        WorkspaceMessage::UndoWorkspaceOp => {
+            state.last_reversible_op = None;
+        }
     }
 }
 
