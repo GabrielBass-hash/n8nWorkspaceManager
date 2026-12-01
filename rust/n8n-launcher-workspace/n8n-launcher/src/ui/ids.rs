@@ -9,14 +9,6 @@ pub fn wid(s: &'static str) -> iced::widget::Id {
     iced::widget::Id::new(s)
 }
 
-// --- Navigation --------------------------------------------------------------
-/// Nav Workspaces.
-pub const NAV_WORKSPACES: &str = "nav-workspaces";
-/// Nav Journal.
-pub const NAV_JOURNAL: &str = "nav-journal";
-/// Nav Réglages.
-pub const NAV_SETTINGS: &str = "nav-settings";
-
 // --- Workspaces --------------------------------------------------------------
 /// Champ recherche.
 pub const SEARCH_WORKSPACES: &str = "search-workspaces";

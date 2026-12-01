@@ -112,19 +112,6 @@ pub fn app_background(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Barre latérale.
-pub fn sidebar(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(SIDEBAR)),
-        border: iced::Border {
-            color: BORDER,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
 /// Surface simple (panneau, section).
 pub fn surface(_theme: &Theme) -> container::Style {
     container::Style {

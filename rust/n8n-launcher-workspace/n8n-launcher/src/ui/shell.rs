@@ -1,9 +1,9 @@
-//! Coquille applicative : barre latérale, en-tête, contenu, pied de page.
+//! Coquille applicative : en-tête, contenu, pied de page.
 //!
 //! Pure présentation ; aucune logique métier. Les écrans vivent dans
 //! `screens`, les règles dans `workspaces::status`.
 
-use iced::widget::{button, column, container, row, rule, scrollable, text, Space};
+use iced::widget::{button, column, container, row, scrollable, text, Space};
 use iced::{Element, Length};
 
 use crate::app::{status_line, LauncherState, Message};
@@ -12,73 +12,10 @@ use crate::ui::icons::Icon;
 use crate::ui::screens::{self, Screen};
 use crate::ui::theme::{self, FontSize, Spacing};
 
-/// Fenêtre complète (barre latérale + zone principale + modales).
+/// Fenêtre complète (zone principale + modales).
 pub fn view(state: &LauncherState) -> Element<'_, Message> {
     let main = column![header(state), content(state), footer(state)].spacing(0).width(Length::Fill);
-    let shell = row![sidebar(state), main].spacing(0);
-    container(shell).width(Length::Fill).height(Length::Fill).style(theme::app_background).into()
-}
-
-// --- Barre latérale ----------------------------------------------------------
-
-fn sidebar(state: &LauncherState) -> Element<'_, Message> {
-    let brand = row![
-        components::icon::<Message>(Icon::Logo, FontSize::XL + 9.0, theme::ACCENT),
-        column![
-            text("n8n-launcher").size(FontSize::LG),
-            text("Workspace manager").size(FontSize::XS).style(theme::muted_text),
-        ]
-        .spacing(0),
-    ]
-    .spacing(Spacing::MD - 2.0)
-    .align_y(iced::alignment::Vertical::Center);
-
-    let nav_items = [
-        (Icon::Workspaces, "Workspaces", Screen::Workspaces),
-        (Icon::Journal, "Journal", Screen::Journal),
-        (Icon::Settings, "Réglages", Screen::Settings),
-    ];
-
-    let mut nav = column![brand].spacing(Spacing::SM - 2.0).padding([Spacing::XL + 4.0 - 2.0, FontSize::BASE]);
-    nav = nav.push(Space::new().height(Spacing::LG + 2.0));
-    for (icon, label, target) in nav_items {
-        let active = state.screen == target;
-        let color = if active { theme::ACCENT } else { theme::MUTED };
-        let nav_id = match target {
-            Screen::Workspaces => crate::ui::ids::NAV_WORKSPACES,
-            Screen::Journal => crate::ui::ids::NAV_JOURNAL,
-            Screen::Settings => crate::ui::ids::NAV_SETTINGS,
-        };
-        nav = nav.push(
-            container(
-                button(
-                    row![
-                        components::icon::<Message>(icon, FontSize::BASE + 2.0, color),
-                        text(label).size(FontSize::BASE),
-                    ]
-                    .spacing(Spacing::MD)
-                    .align_y(iced::alignment::Vertical::Center),
-                )
-                .on_press(Message::Navigate(target))
-                .width(Length::Fill)
-                .padding([Spacing::MD - 1.0, Spacing::MD])
-                .style(components::button::nav_style(active)),
-            )
-            .id(nav_id),
-        );
-    }
-
-    let footer = column![
-        rule::horizontal(1).style(theme::rule),
-        text(format!("version {}", state.settings.update_current)).size(FontSize::XS).style(theme::muted_text),
-        text(state.status.clone()).size(FontSize::XS).style(theme::muted_text),
-    ]
-    .spacing(Spacing::SM - 2.0);
-
-    let column = column![nav, Space::new().height(Length::Fill), container(footer).padding([0.0, FontSize::BASE])]
-        .width(Length::Fixed(theme::Spacing::SIDEBAR_WIDTH))
-        .height(Length::Fill);
-    container(column).style(theme::sidebar).into()
+    container(main).width(Length::Fill).height(Length::Fill).style(theme::app_background).into()
 }
 
 // --- En-tête -----------------------------------------------------------------

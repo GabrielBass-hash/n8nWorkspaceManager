@@ -23,8 +23,6 @@ impl Spacing {
     pub const PAGE_X: f32 = 28.0;
     /// Marge verticale de la zone de contenu.
     pub const PAGE_Y: f32 = 16.0;
-    /// Largeur de la barre latérale.
-    pub const SIDEBAR_WIDTH: f32 = 232.0;
 }
 
 /// Rayons de bordure. `Radius::CARD`, etc.
