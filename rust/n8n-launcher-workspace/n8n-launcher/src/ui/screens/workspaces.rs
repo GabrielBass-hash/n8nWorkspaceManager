@@ -140,12 +140,13 @@ pub fn visible_workspaces<'a>(state: &'a State, workspaces: &'a [Workspace]) -> 
 }
 
 /// Compteurs dérivés. Pur, hors `view`.
-pub fn counts(workspaces: &[Workspace]) -> (usize, usize, usize, usize) {
+pub fn counts(workspaces: &[Workspace]) -> (usize, usize, usize, usize, usize) {
     let total = workspaces.len();
     let running = workspaces.iter().filter(|w| w.state == WorkspaceState::RUNNING).count();
     let stopped = workspaces.iter().filter(|w| w.state == WorkspaceState::STOPPED).count();
+    let starting = workspaces.iter().filter(|w| w.state == WorkspaceState::STARTING).count();
     let errors = workspaces.iter().filter(|w| w.state == WorkspaceState::ERROR).count();
-    (total, running, stopped, errors)
+    (total, running, stopped, starting, errors)
 }
 
 /// Filtres proposés.
@@ -166,7 +167,10 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let mut page = column![].spacing(Spacing::LG);
 
-    // Barre de recherche + filtres.
+    let (total, running, stopped, starting, errors) = counts(workspaces);
+    let filter_counts = [total, stopped, running, starting, errors];
+
+    // Barre de recherche + filtres (les compteurs sont dans les boutons).
     let search = row![
         components::icon::<Message>(Icon::Search, FontSize::BASE, theme::MUTED),
         components::input::input("Rechercher un workspace…", &state.search, |s| {
@@ -186,27 +190,15 @@ pub fn view<'a>(
         crate::ui::ids::FILTER_STARTING,
         crate::ui::ids::FILTER_ERROR,
     ];
-    for ((label, state_filter), filter_id) in FILTERS.iter().zip(filter_ids.iter()) {
+    for (((label, state_filter), filter_id), count) in FILTERS.iter().zip(filter_ids.iter()).zip(filter_counts.iter()) {
         let active = state.filter == *state_filter;
-        let btn = button(text(*label).size(FontSize::SM - 1.0))
+        let btn = button(text(format!("{} ({})", label, count)).size(FontSize::SM - 1.0))
             .on_press(Message::Workspaces(WorkspaceMessage::FilterChanged(*state_filter)))
             .padding([Spacing::SM - 1.0, Spacing::MD])
             .style(components::button::filter_style(active));
         filters = filters.push(container(btn).id(*filter_id));
     }
     page = page.push(filters);
-
-    // Compteurs.
-    let (total, running, stopped, errors) = counts(workspaces);
-    page = page.push(
-        row![
-            components::stat_tile::<Message>("Total", total, theme::ACCENT),
-            components::stat_tile::<Message>("En marche", running, theme::SUCCESS),
-            components::stat_tile::<Message>("Arrêtés", stopped, theme::NEUTRAL),
-            components::stat_tile::<Message>("Erreurs", errors, theme::DANGER),
-        ]
-        .spacing(Spacing::MD - 2.0),
-    );
 
     // Grille responsive.
     let visible = visible_workspaces(state, workspaces);
@@ -501,6 +493,6 @@ mod tests {
             workspace("c", "c", WorkspaceState::ERROR),
             workspace("d", "d", WorkspaceState::STOPPED),
         ];
-        assert_eq!(counts(&workspaces), (4, 1, 2, 1));
+        assert_eq!(counts(&workspaces), (4, 1, 2, 0, 1));
     }
 }
