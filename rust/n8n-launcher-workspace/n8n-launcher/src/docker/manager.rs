@@ -5,6 +5,14 @@ use crate::core::models::Workspace;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Intervalle entre deux sondages du daemon Docker après une tentative de démarrage.
+const DAEMON_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Délai maximal d'attente du daemon Docker après une tentative de démarrage.
+pub const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn compose_project_name(workspace_id: &str) -> String {
     format!("n8n-ws-{}", workspace_id)
@@ -150,6 +158,55 @@ impl DockerManager {
         }
     }
 
+    /// Vrai si le daemon Docker répond (`docker info` échoue si le socket
+    /// n'est pas joignable). Un simple `docker --version` ne suffit pas : le CLI
+    /// renvoie la version cliente sans jamais toucher au daemon, donc un daemon
+    /// down passe ce check et échoue plus tard au `compose up`.
+    pub fn is_daemon_ready(&self) -> bool {
+        Command::new(&self.command)
+            .args(["info"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    /// Démarre le daemon Docker s'il n'est pas déjà up : Docker Desktop via
+    /// `open -a Docker` sur macOS, `systemctl start docker` sur Linux. Best
+    /// effort : renvoie une erreur explicite si la plateforme est absente.
+    pub fn start_daemon(&self) -> Result<(), String> {
+        if self.is_daemon_ready() {
+            return Ok(());
+        }
+        let spawn = if cfg!(target_os = "macos") {
+            Command::new("open").args(["-a", "Docker"]).spawn()
+        } else if cfg!(target_os = "linux") {
+            Command::new("systemctl").args(["start", "docker"]).spawn()
+        } else {
+            return Err(
+                "Automatic Docker daemon startup is not supported on this platform".to_string(),
+            );
+        };
+        spawn.map_err(|e| format!("failed to launch the Docker daemon: {e}"))?;
+        Ok(())
+    }
+
+    /// S'assure que le daemon Docker est démarré et joignable, en tentant un
+    /// démarrage via `start_daemon` si nécessaire. Bloquant (sleep sur le thread
+    /// appelant) : à appeler dans un `spawn_blocking`.
+    pub fn ensure_daemon(&self, timeout: Duration) -> Result<(), String> {
+        if self.is_daemon_ready() {
+            return Ok(());
+        }
+        self.start_daemon()?;
+        if wait_for_daemon(&|| self.is_daemon_ready(), timeout, DAEMON_POLL_INTERVAL) {
+            Ok(())
+        } else {
+            Err(format!(
+                "Docker daemon did not become ready within {timeout:?} after launch attempt"
+            ))
+        }
+    }
+
     pub fn status(&self, _workspace_id: &str, compose_path: &Path) -> std::io::Result<ComposeStatus> {
         let project = ""; // caller passes project via compose_path dir; simplified
         let _ = project;
@@ -245,6 +302,20 @@ impl DockerManager {
     }
 }
 
+/// Boucle bornée de sondage d'un service externe : vrai dès que `is_ready`
+/// renvoie vrai, sinon faux à l'échéance (`timeout`). `interval` borne le
+/// temps entre deux sondes.
+fn wait_for_daemon(is_ready: impl Fn() -> bool, timeout: Duration, interval: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if is_ready() {
+            return true;
+        }
+        thread::sleep(interval);
+    }
+    false
+}
+
 pub fn resolve_docker_command() -> String {
     #[cfg(target_os = "macos")]
     {
@@ -276,3 +347,25 @@ pub fn resolve_docker_command() -> String {
 // silence unused import warning for Workspace
 #[allow(dead_code)]
 fn _use_workspace(_w: &Workspace) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compose_project_name() {
+        assert_eq!(compose_project_name("abc-123"), "n8n-ws-abc-123");
+    }
+
+    #[test]
+    fn test_wait_for_daemon_returns_true_immediately_when_ready() {
+        // is_ready vrai -> retour dès le premier tour de boucle, sans sleep.
+        assert!(wait_for_daemon(|| true, Duration::from_secs(30), Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn test_wait_for_daemon_times_out_when_not_ready() {
+        // is_ready faux + timeout nul -> boucle jamais exécutée -> false.
+        assert!(!wait_for_daemon(|| false, Duration::from_millis(0), Duration::from_millis(1)));
+    }
+}

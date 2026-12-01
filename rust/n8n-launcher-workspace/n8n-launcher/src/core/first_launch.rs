@@ -5,6 +5,7 @@ use crate::core::config::ConfigStore;
 use crate::core::models::AppConfig;
 use crate::docker::manager::DockerManager;
 use thiserror::Error;
+use std::time::Duration;
 
 /// Raised when first-launch setup cannot complete.
 #[derive(Debug, Error)]
@@ -66,6 +67,11 @@ pub fn run_first_launch(
     password: &str,
     work_dir: &std::path::Path,
 ) -> Result<AppConfig, SetupWizardError> {
+    // Le daemon doit être joignable : tentative de démarrage (Docker Desktop,
+    // systemd) si nécessaire avant de valider le wizard.
+    docker
+        .ensure_daemon(Duration::from_secs(120))
+        .map_err(|e| SetupWizardError::DockerNotReady(e))?;
     let status = docker.check_available();
     if !status.available {
         return Err(SetupWizardError::DockerNotReady(status.message));

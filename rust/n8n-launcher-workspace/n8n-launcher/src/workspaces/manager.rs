@@ -11,6 +11,7 @@ use crate::docker::manager::{compose_project_name, DockerManager};
 use crate::workspaces::ci;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[cfg(test)]
 mod tests {
@@ -509,6 +510,11 @@ impl WorkspaceManager {
 
     pub fn start(&self, workspace_id: &str) -> Result<Workspace, String> {
         let ws = self.find(workspace_id)?;
+        // Le daemon doit être joignable : tentative de démarrage (Docker
+        // Desktop, systemd) si nécessaire avant de lancer le compose.
+        self.docker
+            .ensure_daemon(Duration::from_secs(120))
+            .map_err(|e| e.to_string())?;
         // write compose
         let compose_path = paths::compose_file(&ws.id).map_err(|e| e.to_string())?;
         compose::write_compose(&ws, &compose_path).map_err(|e| e.to_string())?;

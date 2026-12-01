@@ -31,7 +31,7 @@ Les chemins ci-dessous sont relatifs à
 | `database/credentials.rs` | Création du credential n8n pour la base de données ; `data_db_target`. |
 | `database/layout.rs` / `migrations.rs` | `has_db_layout` (`db/schema.sql` ou `db/migrations/*.sql`), détection et exécution SQL via `docker compose exec … psql`. |
 | `docker/compose.rs` | Rendu du Compose YAML, un projet par workspace (`n8n-ws-<id>`), volumes `n8ndata-<id>` / `pgdata-<id>`, `DbMode::NONE` sans service DB, `render_remote_compose` avec `name:` stable. |
-| `docker/manager.rs` | Wrapper subprocess `docker compose` (`-p`, `-f`), parsing des états et des labels, `resolve_docker_command` (sonde les emplacements macOS avant `PATH`). |
+| `docker/manager.rs` | Wrapper subprocess `docker compose` (`-p`, `-f`), parsing des états et des labels, `resolve_docker_command` (sonde les emplacements macOS avant `PATH`), `is_daemon_ready`/`start_daemon`/`ensure_daemon` (démarrage auto du daemon via Docker Desktop / systemd si down). |
 | `git/manager.rs` | Opérations git du dossier de workflows. `WORKSPACE_BRANCH = "dev"`, `workspace_git_lock`, `git_push`, `git_push_ref` (300 s à la publication), `git_seed_remote` + `tokenize_remote_url`, `ensure_workspace_branch`, `EXCLUDE_BODY`. |
 | `github/api.rs` / `auth.rs` | Client REST GitHub (owner, repos, runs, jobs, logs, dispatch). `resolve_github_token` est un stub — voir lacunes. Les chemins de repo gardent un `/` littéral (`repos/owner/repo/...`). |
 | `monitoring/events.rs` / `store.rs` | Événement structuré et `EventStore` (SQLite dans `logs_dir()/events.db`, rétention 30 j, `latest_events`/`search_events`/`export_events`). Le filtrage est unique et en SQL. |
