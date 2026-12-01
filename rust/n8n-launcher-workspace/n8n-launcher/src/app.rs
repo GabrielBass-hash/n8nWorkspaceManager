@@ -107,18 +107,19 @@ pub fn run_gui(
 
     #[cfg(feature = "dev-mcp")]
     {
-        return iced_mcp::attach(app)
-            .state(|s| {
-                format!(
-                    "screen={:?} workspaces={} busy={} notice={}",
-                    s.screen,
-                    s.workspaces.len(),
-                    s.workspaces_screen.busy.len(),
-                    s.notice.is_some()
-                )
-            })
-            .run()
-            .map_err(|e| anyhow::anyhow!("iced run failed: {e}"));
+        // `run_with_state` is the `ICED_MCP`-gated entry point of the bridge:
+        // the attach only happens when the env var asks for it (see
+        // `iced_mcp::enabled`), otherwise the plain iced app runs.
+        return iced_mcp::run_with_state(app, |s| {
+            format!(
+                "screen={:?} workspaces={} busy={} notice={}",
+                s.screen,
+                s.workspaces.len(),
+                s.workspaces_screen.busy.len(),
+                s.notice.is_some()
+            )
+        })
+        .map_err(|e| anyhow::anyhow!("iced run failed: {e}"));
     }
     #[cfg(not(feature = "dev-mcp"))]
     app.run().map_err(|e| anyhow::anyhow!("iced run failed: {e}"))
