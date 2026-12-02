@@ -11,10 +11,10 @@ removed.
   (`[workspace.package] version`), inherited via `version.workspace = true`.
 - **Entry point**: binary `n8n-launcher`, with `--self-test` short-circuiting
   before the config, the lock or Docker are touched.
-- **Interface**: iced 0.13 shell (`default = ["gui"]`). The current view is a
-  header with a *Nouveau* button and a list of workspace buttons; lifecycle
-  messages only change a status string.
-- **Dependencies**: serde/serde_json, clap 4, iced 0.13 (tokio), reqwest,
+- **Interface**: iced 0.14 shell (`default = ["gui"]`). The current view
+  includes workspace cards, status badges, actions, search, filters, journal,
+  settings and a first-launch wizard.
+- **Dependencies**: serde/serde_json, clap 4, iced 0.14 (tokio), reqwest,
   rusqlite (bundled), bcrypt, tracing, regex, tempfile, ctrlc, plus small
   helpers (`uuid`, `chrono`, `directories`, `walkdir`, `which`, `libc`).
 - **Configuration**: `platformdirs`-equivalent path from `directories` →
@@ -25,7 +25,7 @@ removed.
 
 ```
 rust/n8n-launcher-workspace/
-├── Cargo.toml                 # resolver 2, edition 2024, rust-version 1.97
+├── Cargo.toml                 # resolver 2, edition 2024, rust-version 1.90
 └── n8n-launcher/
     ├── src/
     │   ├── main.rs            # self-test → lock → journal → config → iced → ordered shutdown

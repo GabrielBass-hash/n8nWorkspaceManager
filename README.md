@@ -4,7 +4,7 @@ Cross-platform launcher for isolated n8n workspaces, rewritten in Rust.
 Windows / macOS / Linux. Version **6.0.0**.
 
 The whole application lives in `rust/n8n-launcher-workspace/`: a Cargo workspace
-(resolver 2, edition 2024, `rust-version = 1.97`) with a single member crate,
+(resolver 2, edition 2024, `rust-version = 1.90`) with a single member crate,
 `n8n-launcher`, and a single binary of the same name. The crate declares
 `default = ["gui"]`; the optional `gui` feature gates the iced shell. The former
 Python package has been removed from this branch.
@@ -13,9 +13,11 @@ Each workspace is a user-defined n8n instance bound to a folder of workflow
 exports, with its own Compose project, data volume and optional Postgres.
 
 > **The rewrite is still partial.** The backend behaviour below is implemented
-> and tested, but the iced view is minimal and a few ports are stubs. See
+> and tested. The iced view now includes cards, status badges, search, filters,
+> counters, journal, settings and a first-launch wizard; see
 > [État de la réécriture / Écarts connus](#état-de-la-réécriture--écarts-connus)
-> before assuming a feature is reachable from the window.
+> for remaining gaps (CSS transitions, two-column grid, `resolve_github_token`
+> stub, etc.).
 
 ## Current behaviour
 
@@ -37,12 +39,11 @@ exports, with its own Compose project, data volume and optional Postgres.
   a temp dir and proves the iced application can open; CI runs it on the
   finished binary on all three OS.
 
-The iced view is deliberately small for now: a header with a *Nouveau* button
-and a list of workspace buttons. Lifecycle messages only change a status string.
-The rules a fuller view will need already exist as toolkit-free functions in
-`workspaces/status.rs` (French labels, status tones, `can_start` / `can_stop` /
-`can_open`, `primary_action`, `card_actions`), but they are **not wired into the
-view** yet.
+The iced view shows workspace cards with status badges, actions, search and
+filters, plus journal, settings and first-launch wizard screens. Lifecycle rules
+live as toolkit-free functions in `workspaces/status.rs` (French labels, status
+tones, `can_start` / `can_stop` / `can_open`, `primary_action`, `card_actions`)
+and are consumed by the view.
 
 ## Key concepts
 
