@@ -36,6 +36,13 @@ const _APP_KEYS: &[&str] = &["owner_email", "owner_password", "work_dir", "githu
 const SCHEMA_VERSION: i32 = 1;
 const BUSY_TIMEOUT_MS: u32 = 10_000;
 
+/// Sérialise les méta du launcher en paires clé/valeur pour le stockage.
+///
+/// Invariant « "" <=> None » sur `github_token` :
+///   - écriture : `None` est stocké sous `""` (la colonne `value` est `NOT NULL`,
+///     jamais de SQL NULL) ;
+///   - lecture  : `""` est relu comme `None` (voir `ConfigStore::read`).
+/// Ainsi un token effacé ne revient jamais comme `Some("")`.
 fn store_meta(config: &AppConfig) -> Vec<(String, String)> {
     vec![
         ("owner_email".to_string(), config.owner_email.clone()),
@@ -162,11 +169,15 @@ impl ConfigStore {
             return Err(ConfigError::Invalid("Configuration launcher vide ou incomplète".to_string()));
         }
 
+        // Invariant « "" <=> None » sur github_token : une valeur stockée vide
+        // (token effacé) est relue comme None, jamais comme Some("").
+        let github_token = meta_map.get("github_token").filter(|s| !s.is_empty());
+
         let payload = serde_json::json!({
             "owner_email": meta_map.get("owner_email"),
             "owner_password": meta_map.get("owner_password"),
             "work_dir": meta_map.get("work_dir"),
-            "github_token": meta_map.get("github_token"),
+            "github_token": github_token,
             "workspaces": self.read_workspaces(conn)?,
         });
 
@@ -341,6 +352,88 @@ mod tests {
         assert_eq!(loaded.owner_email, "owner@example.com");
         assert_eq!(loaded.owner_password, "Password123");
         assert_eq!(loaded.work_dir, tmpdir.path().join("work"));
+    }
+
+    #[test]
+    fn test_github_token_none_stays_none() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = None;
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().github_token, None);
+    }
+
+    #[test]
+    fn test_github_token_empty_string_normalized_on_read() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        // Une écriture directe de "" (chemin legacy) doit être relue comme None.
+        config.github_token = Some("".to_string());
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().github_token, None);
+    }
+
+    #[test]
+    fn test_github_token_value_preserved() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = Some("ghp_x".to_string());
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().github_token.as_deref(), Some("ghp_x"));
+    }
+
+    #[test]
+    fn test_github_token_mutate_to_none() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = Some("tok".to_string());
+        store.save(&config).unwrap();
+
+        store
+            .mutate(|c| c.github_token = None)
+            .unwrap();
+        assert_eq!(store.load().unwrap().github_token, None);
+    }
+
+    #[test]
+    fn test_github_token_roundtrip_is_idempotent() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = None;
+        store.save(&config).unwrap();
+
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.github_token, None);
+        store.save(&loaded).unwrap();
+        assert_eq!(store.load().unwrap().github_token, None);
     }
 
     #[test]

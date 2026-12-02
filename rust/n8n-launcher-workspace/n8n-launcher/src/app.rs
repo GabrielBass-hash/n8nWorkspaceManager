@@ -840,6 +840,7 @@ pub fn status_line(state: &LauncherState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::models::AppConfig;
 
     #[test]
     fn test_shutdown_flag() {
@@ -885,5 +886,47 @@ mod tests {
             state.screen = screen;
             let _ = view(&state);
         }
+    }
+
+    #[test]
+    fn test_refresh_token_present_false_when_token_none() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ConfigStore::new(tmpdir.path().join("launcher.db")));
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = None;
+        store.save(&config).unwrap();
+
+        let mut state = LauncherState {
+            store: Some(store.clone()),
+            ..Default::default()
+        };
+        state.refresh();
+
+        assert!(!state.settings.token_present);
+    }
+
+    #[test]
+    fn test_refresh_token_present_true_when_token_set() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ConfigStore::new(tmpdir.path().join("launcher.db")));
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = Some("ghp_x".to_string());
+        store.save(&config).unwrap();
+
+        let mut state = LauncherState {
+            store: Some(store.clone()),
+            ..Default::default()
+        };
+        state.refresh();
+
+        assert!(state.settings.token_present);
     }
 }

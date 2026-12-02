@@ -156,6 +156,16 @@ mod tests {
         assert!(manager.github_token().is_none());
         manager.set_github_token(Some("tok".to_string())).unwrap();
         assert_eq!(manager.github_token().as_deref(), Some("tok"));
+
+        // Effacer le token : None est écrit puis relu comme None.
+        manager.set_github_token(None).unwrap();
+        assert!(manager.github_token().is_none());
+        assert_eq!(store.load().unwrap().github_token, None);
+
+        // Une chaîne vide est normalisée comme l'absence de token.
+        manager.set_github_token(Some("".to_string())).unwrap();
+        assert!(manager.github_token().is_none());
+        assert_eq!(store.load().unwrap().github_token, None);
     }
     #[test]
     fn test_enable_disable_ci() {
