@@ -492,6 +492,13 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             // Double-clic dans l'espace vide de l'écran Workspaces : création directe
             // avec le sample name « Nouveau workspace ».
             if state.screen == Screen::Workspaces {
+                // Ignore si le dernier clic portait sur une carte (déjà traité par CardClicked).
+                if let Some((_, last_card_time)) = &state.last_card_click {
+                    if Instant::now().duration_since(*last_card_time) <= Duration::from_millis(300) {
+                        state.last_card_click = None;
+                        return iced::Task::none();
+                    }
+                }
                 let now = Instant::now();
                 if let Some(last) = state.last_click {
                     if now.duration_since(last) <= Duration::from_millis(300) {
@@ -589,6 +596,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
     match msg.clone() {
         WorkspaceMessage::CreateSample => return submit_create(state),
         WorkspaceMessage::Rename(id) => {
+            state.last_click = None; // clic sur le nom, pas sur le vide
             // Pré-remplit l'éditeur avec le nom courant avant l'édition inline.
             if let Some(ws) = state.workspaces.iter().find(|w| w.id == id) {
                 state.workspaces_screen.edit_name = ws.name.clone();
@@ -596,6 +604,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
         WorkspaceMessage::SubmitRename => {
+            state.last_click = None;
             if let Some(id) = state.workspaces_screen.renaming.take() {
                 let new_name = state.workspaces_screen.edit_name.trim().to_string();
                 state.workspaces_screen.edit_name.clear();
@@ -629,10 +638,12 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             if let Some((last_id, last_time)) = &state.last_card_click {
                 if last_id == &id && now.duration_since(*last_time) <= Duration::from_millis(300) {
                     state.last_card_click = None;
+                    state.last_click = None; // évite un faux double-clic espace vide
                     return open_workspace(state, id);
                 }
             }
             state.last_card_click = Some((id.clone(), now));
+            state.last_click = None; // un clic sur une carte n'est pas un clic espace vide
         }
         _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
     }
