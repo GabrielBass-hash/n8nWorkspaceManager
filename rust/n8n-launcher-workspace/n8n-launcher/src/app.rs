@@ -5,6 +5,7 @@
 //! appel au manager qui peut bloquer passe par `spawn_blocking` (`blocking`).
 //! **Aucune logique de présentation ici.**
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -234,6 +235,9 @@ pub struct LauncherState {
     pub last_click: Option<Instant>,
     /// Dernier id de carte cliqué + instant (détection double-clic sur une carte).
     pub last_card_click: Option<(String, Instant)>,
+    /// Processus navigateur en mode app par workspace, pour détecter la
+    /// fermeture de la fenêtre n8n (clic sur la croix).
+    pub browser_children: HashMap<String, tokio::process::Child>,
 }
 
 impl Default for LauncherState {
@@ -253,6 +257,7 @@ impl Default for LauncherState {
             window_id: None,
             last_click: None,
             last_card_click: None,
+            browser_children: HashMap::new(),
         }
     }
 }
@@ -431,6 +436,22 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                 }
                 return iced::window::latest().map(Message::WindowReady);
             }
+
+            // Détecter la fermeture des fenêtres n8n en mode app (clic sur la croix).
+            // Dès qu'un processus navigateur a disparu, arrêter le workspace
+            // (export + sync git + docker down) et mettre à jour la card.
+            let mut closed_ids = Vec::new();
+            for (ws_id, child) in state.browser_children.iter_mut() {
+                if child.try_wait().map(|status| status.is_some()).unwrap_or(false) {
+                    closed_ids.push(ws_id.clone());
+                }
+            }
+            for ws_id in closed_ids {
+                state.browser_children.remove(&ws_id);
+                return workspace_op(state, ws_id.clone(), "Arrêt", |manager, id| {
+                    manager.stop_with_sync(id).map(|_| ())
+                });
+            }
         }
         Message::Notice(text, error) => {
             state.notify(text, error);
@@ -493,9 +514,12 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             // avec le sample name « Nouveau workspace ».
             if state.screen == Screen::Workspaces {
                 // Ignore si le dernier clic portait sur une carte (déjà traité par CardClicked).
+                // Lecture seule : on ne réinitialise pas `last_card_click`, sinon le
+                // double-clic sur une carte ne peut jamais être détecté (le premier clic
+                // sur une carte pose `last_card_click`, et ce handler l'efface avant que
+                // le second clic ne puisse le consommer).
                 if let Some((_, last_card_time)) = &state.last_card_click {
                     if Instant::now().duration_since(*last_card_time) <= Duration::from_millis(300) {
-                        state.last_card_click = None;
                         return iced::Task::none();
                     }
                 }
@@ -542,6 +566,30 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
         Message::WorkspaceOpFinished { id, verb, result } => {
             state.workspaces_screen.busy.remove(&id);
             state.refresh();
+
+            // Après une ouverture réussie, lancer n8n en mode app
+            // (sans barre d'adresse ni barre de recherche). Si Chromium est
+            // indisponible, on ouvre dans le navigateur par défaut en fallback.
+            if verb == "Ouverture" && result.is_ok() {
+                if let Some(ws) = state.workspaces.iter().find(|w| w.id == id) {
+                    let url = format!("http://localhost:{}", ws.port);
+                    let opened_app = browser::open_app_mode(&url, &id)
+                        .map(|child| {
+                            state.browser_children.insert(id.clone(), child);
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !opened_app {
+                        if let Err(err) = browser::open_url(&url) {
+                            state.notify(
+                                format!("Ouverture de n8n impossible : {err}"),
+                                true,
+                            );
+                        }
+                    }
+                }
+            }
+
             match result {
                 Ok(()) => {
                     let text = format!("{verb} de {id} terminé");
@@ -663,7 +711,7 @@ fn open_workspace(state: &LauncherState, id: String) -> iced::Task<Message> {
         let result = manager
             .ensure_running(&id)
             .map_err(|e| e.to_string())
-            .and_then(|reachable| browser::open_url(&format!("http://localhost:{}", reachable.workspace.port)));
+            .map(|_reachable| ());
         Message::WorkspaceOpFinished { id, verb: "Ouverture".to_string(), result }
     })
 }
