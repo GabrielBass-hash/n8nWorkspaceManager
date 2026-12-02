@@ -619,6 +619,10 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             state.workspaces_screen.busy.insert(id.clone());
             return workspace_op(state, id, "Suppression", |manager, id| manager.delete(id));
         }
+        WorkspaceMessage::RequestDelete(_id) => {
+            state.last_click = None; // clic sur la poubelle, pas sur le vide
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+        }
         WorkspaceMessage::UndoWorkspaceOp => {
             // Annuler la dernière opération réversible (ex. redémarrer après un arrêt).
             if let Some((action, id, _)) = state.workspaces_screen.last_reversible_op.take() {

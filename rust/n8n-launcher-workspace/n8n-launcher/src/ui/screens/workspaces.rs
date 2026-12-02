@@ -285,6 +285,13 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
                     .style(components::button::bare_button),
                 Space::new().width(Length::Fill),
                 status_pill,
+                button(
+                    iced::widget::row![components::icon::<Message>(Icon::Trash, 14.0, theme::DANGER)]
+                        .align_y(iced::alignment::Vertical::Center),
+                )
+                .on_press(Message::Workspaces(WorkspaceMessage::RequestDelete(ws.id.clone())))
+                .padding([Spacing::XS, Spacing::SM - 1.0])
+                .style(components::button::bare_button),
             ]
             .spacing(Spacing::MD - 2.0)
             .align_y(iced::alignment::Vertical::Center),
