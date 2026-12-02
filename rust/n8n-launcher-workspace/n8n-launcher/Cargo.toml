@@ -67,3 +67,9 @@ dev-mcp = ["dep:iced-mcp"]
 [dev-dependencies]
 # Serveur mock HTTP pour tester le CookieStore de reqwest dans owner.rs
 wiremock = "0.6"
+# Benchmarks (FEAT-12) : ouverture de la base avec 100 workspaces.
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "config_store"
+harness = false

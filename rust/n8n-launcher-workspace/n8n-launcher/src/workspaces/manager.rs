@@ -766,6 +766,40 @@ impl WorkspaceManager {
         self.stop(workspace_id)
     }
 
+    /// Hooks de fermeture pilotés par le manager.
+    ///
+    /// C'est le point d'entrée unique pour fermer une session en mode sans
+    /// tête : la progression est journalisée, un export ou un push raté est
+    /// signalé sans bloquer l'arrêt (l'utilisateur a demandé la fermeture), et
+    /// un arrêt raté est ignoré pour ne pas laisser la session ouverte.
+    pub fn close_hooks(&self) -> crate::workspaces::close::CloseHooks {
+        let mut hooks = crate::workspaces::close::CloseHooks::new();
+        hooks.on_progress = Some(Box::new(|message: String| {
+            tracing::info!("{message}");
+        }));
+        hooks.on_sync_failed = Some(Box::new(|workspace: Workspace, error: String| {
+            tracing::warn!(
+                "Fermeture : synchronisation de « {} » impossible ({error}), arrêt sans synchro",
+                workspace.name
+            );
+            Some(false)
+        }));
+        hooks.on_stop_failed = Some(Box::new(|workspace: Workspace, error: String| {
+            tracing::warn!(
+                "Fermeture : arrêt de « {} » impossible ({error}), on continue",
+                workspace.name
+            );
+            Some(false)
+        }));
+        hooks.on_push_failed = Some(Box::new(|workspace: Workspace| {
+            tracing::warn!(
+                "Fermeture : push git de « {} » non effectué, synchro locale seulement",
+                workspace.name
+            );
+        }));
+        hooks
+    }
+
     pub fn stop(&self, workspace_id: &str) -> Result<Workspace, String> {
         let ws = self.find(workspace_id)?;
         self.set_state(&ws.id, WorkspaceState::STOPPING)?;
@@ -780,6 +814,21 @@ impl WorkspaceManager {
 
     pub fn sync_git(&self, workspace: &Workspace, push: bool) -> Result<(), String> {
         self._commit_and_push(workspace, "sync", push).map(|_| ())
+    }
+
+    /// Jeton GitHub utilisable pour une opération git ponctuelle.
+    ///
+    /// Priorité : config du launcher, puis `gh auth token`, puis
+    /// `git credential fill`. Le jeton n'est jamais persisté dans
+    /// `.git/config` : il n'est inséré que dans l'URL jetable d'un push/pull
+    /// (voir `git::manager::tokenize_remote_url`).
+    fn resolve_git_token(&self) -> Option<String> {
+        let configured = self
+            .store
+            .load()
+            .ok()
+            .and_then(|config| config.github_token);
+        crate::github::auth::resolve_github_token(configured.as_deref())
     }
 
     fn sync_git_find(&self, workspace_id: &str, push: bool) -> Result<(), String> {
@@ -803,8 +852,10 @@ impl WorkspaceManager {
         crate::git::manager::git_add(dir, &["."]);
         let committed = crate::git::manager::git_commit(dir, message);
         if push && committed {
-            // best effort push (pas de token disponible ici)
-            crate::git::manager::git_push(dir, None);
+            // best effort : le jeton ne sert qu'à cette commande et n'est
+            // jamais écrit dans `.git/config`.
+            let token = self.resolve_git_token();
+            crate::git::manager::git_push(dir, token.as_deref());
         }
         Ok(committed)
     }
@@ -836,6 +887,17 @@ impl WorkspaceManager {
         crate::git::manager::ensure_local_excludes(dir);
         if let Some(url) = remote_url {
             crate::git::manager::git_add_remote(dir, "origin", url);
+            // Seed du dépôt distant : premier commit + push authentifié une
+            // seule fois, via une URL jetable. `git_seed_remote` ne modifie
+            // jamais `remote.origin.url`.
+            if let Some(token) = self.resolve_git_token() {
+                let _ = crate::git::manager::git_seed_remote(
+                    dir,
+                    url,
+                    &token,
+                    Some("n8n-launcher: initial"),
+                );
+            }
         }
         // persist git config
         let id = workspace.id.clone();
@@ -1042,7 +1104,7 @@ impl WorkspaceManager {
     pub fn ci_status(&self, workspace: &Workspace) -> CiStatus {
         let repo_path =
             crate::workspaces::ci::github_repo_path(self.git_remote_url(workspace).as_deref());
-        let token = self.github_token();
+        let token = self.resolve_git_token();
         crate::workspaces::ci::ci_status(
             &workspace.workflows_dir,
             repo_path.as_deref(),
@@ -1246,11 +1308,15 @@ impl WorkspaceManager {
             &credentials,
         );
         let secrets_path = self._secrets_remote_path(workspace);
-        let _ = crate::remote::ssh::write_remote_file(
-            &server,
-            &secrets_path,
-            &serde_json::to_string_pretty(&document).unwrap_or_default(),
-        );
+        let secrets_json = serde_json::to_string_pretty(&document).unwrap_or_default();
+        // secrets.json part par SCP (sous-processus) : le contenu ne transite
+        // pas sur stdin SSH et reste hors de la mémoire du shell distant.
+        if let Ok(mut tmp) = tempfile::NamedTempFile::new() {
+            use std::io::Write as _;
+            if tmp.write_all(secrets_json.as_bytes()).is_ok() && tmp.flush().is_ok() {
+                let _ = crate::remote::ssh::scp_server(&server, tmp.path(), &secrets_path);
+            }
+        }
         let _ = crate::remote::ssh::chmod_remote(&server, &secrets_path, "600");
 
         // git push dev -> main
@@ -1548,7 +1614,8 @@ impl WorkspaceManager {
         let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
         if workspace.git.enabled && crate::git::manager::git_is_repo(&workspace.workflows_dir) {
             let _ = crate::git::manager::ensure_workspace_branch(&workspace.workflows_dir, "dev");
-            let _ = crate::git::manager::git_pull(&workspace.workflows_dir, None);
+            let token = self.resolve_git_token();
+            let _ = crate::git::manager::git_pull(&workspace.workflows_dir, token.as_deref());
         }
         if !pipelines_dir.is_dir() {
             return;

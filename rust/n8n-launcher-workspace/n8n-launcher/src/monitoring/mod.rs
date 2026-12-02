@@ -3,5 +3,6 @@
 
 pub mod bootstrap;
 pub mod events;
+pub mod layer;
 pub mod redaction;
 pub mod store;

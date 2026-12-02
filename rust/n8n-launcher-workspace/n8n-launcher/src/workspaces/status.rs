@@ -18,6 +18,45 @@ pub enum WorkspaceAction {
     Open,
     Stop,
     Delete,
+    // Actions de la fiche détaillée (onglets Git / CI / Base / Serveur).
+    SyncGit,
+    PushGit,
+    PullGit,
+    EnableCi,
+    DisableCi,
+    ApplyMigrations,
+    InstallServer,
+    Publish,
+    DisableServer,
+}
+
+/// Onglet de la fiche détaillée d'un workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailTab {
+    Git,
+    Ci,
+    Database,
+    Server,
+}
+
+impl DetailTab {
+    /// Les quatre onglets, dans l'ordre d'affichage.
+    pub const ALL: [DetailTab; 4] = [
+        DetailTab::Git,
+        DetailTab::Ci,
+        DetailTab::Database,
+        DetailTab::Server,
+    ];
+
+    /// Libellé français de l'onglet.
+    pub fn label(self) -> &'static str {
+        match self {
+            DetailTab::Git => "Git",
+            DetailTab::Ci => "CI",
+            DetailTab::Database => "Base",
+            DetailTab::Server => "Serveur",
+        }
+    }
 }
 
 /// One offered action: its label, and whether it currently applies.
@@ -197,6 +236,64 @@ pub fn card_actions(state: WorkspaceState) -> Vec<CardAction> {
     ]
 }
 
+/// Return the actions offered by *tab* for a workspace in *state*.
+///
+/// Same contract as [`card_actions`]: every action is returned, enabled or
+/// not, so a disabled entry explains why the gesture is unavailable. The rules
+/// are deliberately coarse (the tab owns no live Docker state): file-level CI
+/// edits need a stopped workspace, database and publish gestures need a live
+/// one, and a start/stop in flight disables everything.
+pub fn detail_actions(tab: DetailTab, state: WorkspaceState) -> Vec<CardAction> {
+    let status = status_for(state);
+    let busy = matches!(state, WorkspaceState::STARTING | WorkspaceState::STOPPING);
+    let stopped = status.can_delete;
+    let live = status.can_stop;
+    let action =
+        |action: WorkspaceAction, label: &str, enabled: bool, destructive: bool| CardAction {
+            action,
+            label: label.to_string(),
+            enabled,
+            destructive,
+        };
+    match tab {
+        DetailTab::Git => vec![
+            action(WorkspaceAction::SyncGit, "Synchroniser", !busy, false),
+            action(WorkspaceAction::PushGit, "Pousser", !busy, false),
+            action(WorkspaceAction::PullGit, "Tirer", !busy, false),
+        ],
+        DetailTab::Ci => vec![
+            action(WorkspaceAction::EnableCi, "Activer la CI", stopped, false),
+            action(
+                WorkspaceAction::DisableCi,
+                "Désactiver la CI",
+                stopped,
+                true,
+            ),
+        ],
+        DetailTab::Database => vec![action(
+            WorkspaceAction::ApplyMigrations,
+            "Appliquer les migrations",
+            live,
+            false,
+        )],
+        DetailTab::Server => vec![
+            action(
+                WorkspaceAction::InstallServer,
+                "Installer sur le serveur",
+                stopped,
+                false,
+            ),
+            action(WorkspaceAction::Publish, "Publier dev → main", live, false),
+            action(
+                WorkspaceAction::DisableServer,
+                "Désactiver le serveur",
+                !busy,
+                true,
+            ),
+        ],
+    }
+}
+
 /// Return the one-line sub-title shown under a workspace's name.
 pub fn summary_line(workspace: &Workspace) -> String {
     let mut line = String::new();
@@ -344,6 +441,59 @@ mod tests {
         assert_eq!(actions[1].label, "Arrêter");
         assert!(actions[1].enabled);
         assert!(!actions[2].enabled); // can't delete when running
+    }
+
+    #[test]
+    fn test_detail_tabs_labels() {
+        assert_eq!(DetailTab::ALL.len(), 4);
+        assert_eq!(DetailTab::Git.label(), "Git");
+        assert_eq!(DetailTab::Ci.label(), "CI");
+        assert_eq!(DetailTab::Database.label(), "Base");
+        assert_eq!(DetailTab::Server.label(), "Serveur");
+    }
+
+    #[test]
+    fn test_detail_actions_git() {
+        let actions = detail_actions(DetailTab::Git, WorkspaceState::STOPPED);
+        assert_eq!(actions.len(), 3);
+        assert!(actions.iter().all(|a| a.enabled));
+        assert_eq!(actions[0].label, "Synchroniser");
+        assert_eq!(actions[2].action, WorkspaceAction::PullGit);
+    }
+
+    #[test]
+    fn test_detail_actions_ci_exige_arret() {
+        let stopped = detail_actions(DetailTab::Ci, WorkspaceState::STOPPED);
+        assert!(stopped[0].enabled); // Activer la CI
+        assert!(stopped[1].enabled); // Désactiver la CI
+        let running = detail_actions(DetailTab::Ci, WorkspaceState::RUNNING);
+        assert_eq!(running.len(), 2);
+        assert!(!running[0].enabled);
+        assert!(!running[1].enabled);
+    }
+
+    #[test]
+    fn test_detail_actions_base_exige_en_marche() {
+        let stopped = detail_actions(DetailTab::Database, WorkspaceState::STOPPED);
+        assert!(stopped.iter().all(|a| !a.enabled));
+        let running = detail_actions(DetailTab::Database, WorkspaceState::RUNNING);
+        assert!(running.iter().all(|a| a.enabled));
+    }
+
+    #[test]
+    fn test_detail_actions_serveur() {
+        let stopped = detail_actions(DetailTab::Server, WorkspaceState::STOPPED);
+        assert!(stopped[0].enabled); // Installer
+        assert!(!stopped[1].enabled); // Publier (workspace arrêté)
+        let running = detail_actions(DetailTab::Server, WorkspaceState::RUNNING);
+        assert!(!running[0].enabled);
+        assert!(running[1].enabled);
+    }
+
+    #[test]
+    fn test_detail_actions_demarrage_desactive() {
+        let starting = detail_actions(DetailTab::Git, WorkspaceState::STARTING);
+        assert!(starting.iter().all(|a| !a.enabled));
     }
 
     #[test]

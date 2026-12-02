@@ -1,0 +1,44 @@
+name: cargo-mutants
+
+# Mutation testing nocturne sur le cœur toolkit-free : les règles de statut, la
+# configuration, le masquage de secrets et le contrat d'export n8n. Un mutant
+# survivant signale un test qui n'exerce pas réellement la décision testée.
+#
+# Non bloquant pour les PR : le workflow ne se déclenche que par cron ou à la
+# demande, et son rapport est uploadé comme artefact.
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # tous les jours à 03:00 UTC
+  workflow_dispatch:
+
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/n8n-launcher-workspace
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - name: Run cargo-mutants (cœur uniquement)
+        run: |
+          cargo mutants --in-place --timeout 300 \
+            --file 'n8n-launcher/src/core/**' \
+            --file 'n8n-launcher/src/monitoring/redaction.rs' \
+            --file 'n8n-launcher/src/n8n/exports.rs' \
+            --file 'n8n-launcher/src/workspaces/status.rs'
+      - name: Upload mutants report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-out
+          path: rust/n8n-launcher-workspace/mutants.out
+          if-no-files-found: warn

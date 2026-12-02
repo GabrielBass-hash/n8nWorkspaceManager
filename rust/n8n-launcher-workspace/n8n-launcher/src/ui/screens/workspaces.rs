@@ -60,6 +60,8 @@ pub enum WorkspaceMessage {
     /// Clic sur le corps d'une carte (hors nom) : un seul clic mémorise,
     /// un double-clic lance le workspace.
     CardClicked(String),
+    /// Ouvrir la fiche détaillée d'un workspace.
+    ShowDetails(String),
     /// Demander la suppression.
     RequestDelete(String),
     /// Annuler la suppression.
@@ -88,6 +90,7 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
         WorkspaceMessage::SubmitRename => {}
         WorkspaceMessage::CancelRename => state.reset_edit(),
         WorkspaceMessage::CardClicked(_) => {}
+        WorkspaceMessage::ShowDetails(_) => {}
         WorkspaceMessage::RequestDelete(id) => state.pending_delete = Some(id.clone()),
         WorkspaceMessage::CancelDelete => state.pending_delete = None,
         WorkspaceMessage::ConfirmDelete(_) => state.pending_delete = None,
@@ -312,6 +315,19 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
                     .style(components::button::bare_button),
                 Space::new().width(Length::Fill),
                 status_pill,
+                button(
+                    iced::widget::row![components::icon::<Message>(
+                        Icon::Settings,
+                        14.0,
+                        theme::MUTED
+                    )]
+                    .align_y(iced::alignment::Vertical::Center),
+                )
+                .on_press(Message::Workspaces(WorkspaceMessage::ShowDetails(
+                    ws.id.clone()
+                )))
+                .padding([Spacing::XS, Spacing::SM - 1.0])
+                .style(components::button::bare_button),
                 button(
                     iced::widget::row![components::icon::<Message>(
                         Icon::Trash,

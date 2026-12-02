@@ -9,6 +9,7 @@ use crate::core::models::WorkspaceState;
 use crate::docker::manager::DockerManager;
 use crate::monitoring::events::Event;
 use crate::monitoring::store::EventStore;
+use crate::workspaces::close::CloseSequence;
 use crate::workspaces::manager::WorkspaceManager;
 
 static SHUTDOWN: std::sync::OnceLock<AtomicBool> = std::sync::OnceLock::new();
@@ -68,14 +69,12 @@ pub fn session_length(started: Instant) -> String {
     )
 }
 
-/// Best-effort : arrête tous les workspaces.
+/// Best-effort : arrête tous les workspaces via la séquence de fermeture
+/// ordonnée (export → sync git → arrêt), hooks pilotés par le manager.
 pub fn stop_all(store: &ConfigStore, docker: &DockerManager) {
     let manager = WorkspaceManager::new(store, docker);
-    if let Ok(config) = store.load() {
-        for workspace in config.workspaces {
-            let _ = manager.stop_with_sync(&workspace.id);
-        }
-    }
+    let hooks = manager.close_hooks();
+    let _ = CloseSequence::new(&manager, hooks).run();
 }
 
 /// Ferme proprement la session : arrêt de chaque workspace, trace, reset du
@@ -96,11 +95,8 @@ pub fn close_session(
         })
         .unwrap_or(0);
     let manager = WorkspaceManager::new(store, docker);
-    if let Ok(config) = store.load() {
-        for workspace in config.workspaces {
-            let _ = manager.stop_with_sync(&workspace.id);
-        }
-    }
+    let hooks = manager.close_hooks();
+    let _ = CloseSequence::new(&manager, hooks).run();
     let message = format!(
         "Surveillance terminée — session de {}, {} workspace(s) en cours à la fermeture",
         session_length(started),

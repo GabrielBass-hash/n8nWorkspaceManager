@@ -165,9 +165,72 @@ fn valid_mode(mode: &str) -> bool {
     re_octal || re_symbolic
 }
 
-/// Copie un fichier local vers un hôte distant via SCP (stub conservé).
-pub fn scp(_host: &str, _local: &std::path::Path, _remote: &str) -> Result<(), String> {
-    Err("Not implemented".to_string())
+/// Seuil au-delà duquel un fichier est envoyé par SCP plutôt que sur stdin SSH.
+pub const LARGE_FILE_THRESHOLD: usize = 1024 * 1024;
+
+/// Copie un fichier local vers un hôte distant via SCP (sous-processus).
+///
+/// `host` doit être de la forme `user@host` ; le port par défaut est 22. Cette
+/// variante ne porte ni clé ni port explicite — utilisez [`scp_server`] pour un
+/// [`ServerConfig`].
+pub fn scp(host: &str, local: &std::path::Path, remote: &str) -> Result<(), String> {
+    scp_with(host, 22, None, local, remote)
+}
+
+/// Copie un fichier local vers un serveur configuré (port SSH et clé inclus).
+pub fn scp_server(cfg: &ServerConfig, local: &std::path::Path, remote: &str) -> Result<(), String> {
+    let host = format!("{}@{}", cfg.user, cfg.host);
+    scp_with(&host, cfg.ssh_port, cfg.key_path.as_deref(), local, remote)
+}
+
+/// Écrit un fichier distant : SCP au-delà de [`LARGE_FILE_THRESHOLD`] (le
+/// contenu n'est alors jamais matérialisé en `String` sur le flux SSH), sinon
+/// par l'écriture atomique existante.
+pub fn write_remote_file_auto(cfg: &ServerConfig, path: &str, content: &str) -> Result<(), String> {
+    if content.len() > LARGE_FILE_THRESHOLD {
+        use std::io::Write as _;
+        let mut tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        tmp.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())?;
+        tmp.flush().map_err(|e| e.to_string())?;
+        scp_server(cfg, tmp.path(), path)
+    } else {
+        write_remote_file(cfg, path, content)
+    }
+}
+
+fn scp_with(
+    host: &str,
+    port: u16,
+    key: Option<&str>,
+    local: &std::path::Path,
+    remote: &str,
+) -> Result<(), String> {
+    validate_remote_path(remote)?;
+    if !local.is_file() {
+        return Err(format!("Fichier local introuvable : {}", local.display()));
+    }
+    let mut cmd = Command::new("scp");
+    cmd.arg("-P").arg(port.to_string());
+    cmd.arg("-o").arg("BatchMode=yes");
+    cmd.arg("-o").arg("StrictHostKeyChecking=accept-new");
+    if let Some(key) = key {
+        cmd.arg("-o").arg("IdentitiesOnly=yes");
+        cmd.arg("-i").arg(key);
+    }
+    cmd.arg(local);
+    cmd.arg(format!("{host}:{remote}"));
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("scp n'a pas pu être exécuté : {e}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("scp vers {host} échoué : {detail}"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -205,5 +268,37 @@ mod tests {
         let c = cfg();
         let res = ssh_run(&c, "echo hi");
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_scp_fichier_local_absent() {
+        let res = scp(
+            "user@localhost",
+            std::path::Path::new("/nonexistent/xyz"),
+            "/tmp/x",
+        );
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("introuvable"));
+    }
+
+    #[test]
+    fn test_scp_chemin_distant_vide_rejete() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, "x").unwrap();
+        let res = scp("user@localhost", &file, "");
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_scp_server_fichier_local_absent() {
+        let c = cfg();
+        let res = scp_server(&c, std::path::Path::new("/nonexistent/xyz"), "/tmp/x");
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_write_remote_file_auto_seuil() {
+        assert_eq!(LARGE_FILE_THRESHOLD, 1024 * 1024);
     }
 }

@@ -129,14 +129,55 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/n8n-launcher-workspace
-      - name: Unit and contract tests
-        run: cargo test --workspace --all-features
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Unit and contract tests (nextest)
+        # Le profil `ci` (voir .config/nextest.toml) désactive le fail-fast et
+        # écrit un rapport JUnit uploadé ci-dessous.
+        run: cargo nextest run --workspace --all-features --profile ci
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextest-junit-${{ matrix.os }}
+          path: rust/n8n-launcher-workspace/target/nextest/ci/junit.xml
+          if-no-files-found: warn
+
+  coverage:
+    # Seuil plancher de 65 % de lignes couvertes. Ajusté après la mesure
+    # initiale : c'est un garde-fou contre les régressions, pas un objectif.
+    needs: hygiene
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/n8n-launcher-workspace
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Coverage (floor 65%)
+        run: cargo llvm-cov --workspace --all-features --fail-under-lines 65
 
   integration:
     # Docker-dependent lifecycle tests self-skip when no daemon is present,
-    # so they are meaningful on the Ubuntu runner and harmless elsewhere.
+    # so they are meaningful on the Ubuntu runner and harmless on macOS.
+    # `fail-fast: false` laisse les deux OS produire leur verdict.
     needs: test
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: rust/n8n-launcher-workspace

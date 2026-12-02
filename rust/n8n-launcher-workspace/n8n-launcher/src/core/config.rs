@@ -32,30 +32,40 @@ CREATE TABLE IF NOT EXISTS workspaces (
 );
 ";
 
-const _APP_KEYS: &[&str] = &["owner_email", "owner_password", "work_dir", "github_token"];
+/// Clés de la table `meta`, dans l'ordre où `store_meta` les écrit et où `read`
+/// les relit.
+///
+/// `workspaces` n'en fait pas partie : il vit dans sa propre table (un JSON par
+/// ligne) et `read` l'ajoute séparément au payload. Le garder hors de cette
+/// liste évite de sérialiser un tableau entier dans une colonne `value`.
+const APP_KEYS: &[&str] = &["owner_email", "owner_password", "work_dir", "github_token"];
 const SCHEMA_VERSION: i32 = 1;
 const BUSY_TIMEOUT_MS: u32 = 10_000;
 
-/// Sérialise les méta du launcher en paires clé/valeur pour le stockage.
+/// Valeur stockée dans `meta` pour une clé de [`APP_KEYS`].
 ///
 /// Invariant « "" <=> None » sur `github_token` :
 ///   - écriture : `None` est stocké sous `""` (la colonne `value` est `NOT NULL`,
 ///     jamais de SQL NULL) ;
 ///   - lecture  : `""` est relu comme `None` (voir `ConfigStore::read`).
 ///     Ainsi un token effacé ne revient jamais comme `Some("")`.
+fn meta_value(config: &AppConfig, key: &str) -> String {
+    match key {
+        "owner_email" => config.owner_email.clone(),
+        "owner_password" => config.owner_password.clone(),
+        "work_dir" => config.work_dir.to_string_lossy().to_string(),
+        "github_token" => config.github_token.as_deref().unwrap_or("").to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Sérialise les méta du launcher en paires clé/valeur pour le stockage, une
+/// entrée par clé de [`APP_KEYS`].
 fn store_meta(config: &AppConfig) -> Vec<(String, String)> {
-    vec![
-        ("owner_email".to_string(), config.owner_email.clone()),
-        ("owner_password".to_string(), config.owner_password.clone()),
-        (
-            "work_dir".to_string(),
-            config.work_dir.to_string_lossy().to_string(),
-        ),
-        (
-            "github_token".to_string(),
-            config.github_token.as_deref().unwrap_or("").to_string(),
-        ),
-    ]
+    APP_KEYS
+        .iter()
+        .map(|key| ((*key).to_string(), meta_value(config, key)))
+        .collect()
 }
 
 /// Load and save `AppConfig` to a SQLite database.
@@ -152,7 +162,12 @@ impl ConfigStore {
         Ok(())
     }
 
-    fn connect(&self) -> Result<rusqlite::Connection, ConfigError> {
+    /// Ouvre (et migre) la base `launcher.db`.
+    ///
+    /// Public pour le benchmark FEAT-12 : l'ouverture est le coût dominant d'un
+    /// `load`/`save`, et le mesurer isolément évite de confondre le coût SQLite
+    /// avec celui de la sérialisation des workspaces.
+    pub fn connect(&self) -> Result<rusqlite::Connection, ConfigError> {
         restrict_dir(self.path.parent().unwrap_or(Path::new(".")))?;
         let conn = rusqlite::Connection::open(&self.path)?;
         config_pragma(&conn, "PRAGMA journal_mode=WAL")?;
@@ -181,19 +196,25 @@ impl ConfigStore {
             ));
         }
 
-        // Invariant « "" <=> None » sur github_token : une valeur stockée vide
-        // (token effacé) est relue comme None, jamais comme Some("").
-        let github_token = meta_map.get("github_token").filter(|s| !s.is_empty());
+        let mut payload = serde_json::Map::new();
+        for key in APP_KEYS {
+            let value = match meta_map.get(*key) {
+                // Invariant « "" <=> None » sur github_token : une valeur
+                // stockée vide (token effacé) est relue comme None.
+                Some(v) if *key == "github_token" && v.is_empty() => Value::Null,
+                Some(v) => Value::String(v.clone()),
+                None => Value::Null,
+            };
+            payload.insert((*key).to_string(), value);
+        }
+        // `workspaces` est hors de `APP_KEYS` : il vit dans sa propre table.
+        payload.insert(
+            "workspaces".to_string(),
+            serde_json::to_value(self.read_workspaces(conn)?)
+                .map_err(|e| ConfigError::Invalid(e.to_string()))?,
+        );
 
-        let payload = serde_json::json!({
-            "owner_email": meta_map.get("owner_email"),
-            "owner_password": meta_map.get("owner_password"),
-            "work_dir": meta_map.get("work_dir"),
-            "github_token": github_token,
-            "workspaces": self.read_workspaces(conn)?,
-        });
-
-        let config: AppConfig = serde_json::from_value(payload)
+        let config: AppConfig = serde_json::from_value(Value::Object(payload))
             .map_err(|e| ConfigError::Invalid(format!("Invalid launcher configuration: {e}")))?;
         Ok(config)
     }

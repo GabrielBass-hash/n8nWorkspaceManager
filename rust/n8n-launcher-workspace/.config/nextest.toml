@@ -1,0 +1,9 @@
+# Profil utilisé par la CI.
+#
+# `fail-fast = false` laisse toute la suite s'exécuter pour produire un rapport
+# complet, et la sortie JUnit est uploadée comme artefact par le job `test`.
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"

@@ -403,4 +403,60 @@ mod tests {
             Duration::from_millis(1)
         ));
     }
+
+    #[test]
+    fn test_parse_container_labels_objet_json() {
+        // Forme 1 : objet JSON (Docker Engine classique).
+        let raw = serde_json::json!({
+            "com.docker.compose.project": "n8n-ws-1",
+            "com.docker.compose.service": "n8n",
+        });
+        let labels = parse_container_labels(&raw);
+        assert_eq!(
+            labels.get("com.docker.compose.project").map(String::as_str),
+            Some("n8n-ws-1")
+        );
+        assert_eq!(
+            labels.get("com.docker.compose.service").map(String::as_str),
+            Some("n8n")
+        );
+    }
+
+    #[test]
+    fn test_parse_container_labels_chaine_json() {
+        // Forme 2 : chaîne contenant un objet JSON sérialisé.
+        let raw = serde_json::json!(
+            "{\"com.docker.compose.project\":\"n8n-ws-2\",\"com.docker.compose.service\":\"n8n\"}"
+        );
+        let labels = parse_container_labels(&raw);
+        assert_eq!(
+            labels.get("com.docker.compose.project").map(String::as_str),
+            Some("n8n-ws-2")
+        );
+        assert_eq!(
+            labels.get("com.docker.compose.service").map(String::as_str),
+            Some("n8n")
+        );
+    }
+
+    #[test]
+    fn test_parse_container_labels_chaine_plate() {
+        // Forme 3 : chaîne plate `k=v,k=v` émise par Compose 2.35 sur Docker
+        // Desktop. Le test est OS-indépendant : il tourne sur les deux OS de
+        // la matrice d'intégration.
+        let raw =
+            serde_json::json!("com.docker.compose.project=n8n-ws-3,com.docker.compose.service=n8n");
+        let labels = parse_container_labels(&raw);
+        assert_eq!(
+            labels.get("com.docker.compose.project").map(String::as_str),
+            Some("n8n-ws-3")
+        );
+        assert_eq!(labels.len(), 2);
+    }
+
+    #[test]
+    fn test_parse_container_labels_vide() {
+        assert!(parse_container_labels(&serde_json::json!("")).is_empty());
+        assert!(parse_container_labels(&serde_json::json!(null)).is_empty());
+    }
 }

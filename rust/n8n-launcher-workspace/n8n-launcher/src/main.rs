@@ -52,7 +52,7 @@ fn main() -> ExitCode {
                 "INFO".to_string(),
                 "Surveillance active".to_string(),
             ));
-            Some(Arc::new(store))
+            Some(store)
         }
         Err(e) => {
             tracing::warn!("Journalisation persistante indisponible : {e}");

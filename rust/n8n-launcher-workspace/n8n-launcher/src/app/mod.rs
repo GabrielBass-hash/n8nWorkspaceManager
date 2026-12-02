@@ -16,7 +16,8 @@ use crate::monitoring::events::Event;
 use crate::monitoring::store::EventStore;
 use crate::platform::browser;
 use crate::ui::screens::{
-    self, Screen, journal::JournalMessage, settings::SettingsMessage, workspaces::WorkspaceMessage,
+    self, Screen, journal::JournalMessage, settings::SettingsMessage,
+    workspace_detail::WorkspaceDetailMessage, workspaces::WorkspaceMessage,
 };
 use crate::workspaces::errors::WorkspaceOpError;
 use crate::workspaces::manager::WorkspaceManager;
@@ -132,6 +133,8 @@ pub struct LauncherState {
     pub screen: Screen,
     /// État écran Workspaces.
     pub workspaces_screen: screens::workspaces::State,
+    /// État fiche détaillée.
+    pub workspace_detail: screens::workspace_detail::State,
     /// État écran Journal.
     pub journal: screens::journal::State,
     /// État écran Réglages.
@@ -160,6 +163,7 @@ impl Default for LauncherState {
             status: "Initialisation…".to_string(),
             screen: Screen::Workspaces,
             workspaces_screen: screens::workspaces::State::default(),
+            workspace_detail: screens::workspace_detail::State::default(),
             journal: screens::journal::State::default(),
             settings: screens::settings::State::default(),
             notice: None,
@@ -262,6 +266,8 @@ pub enum Message {
     Navigate(Screen),
     /// Message écran Workspaces.
     Workspaces(WorkspaceMessage),
+    /// Message fiche détaillée.
+    WorkspaceDetail(WorkspaceDetailMessage),
     /// Message écran Journal.
     Journal(JournalMessage),
     /// Message écran Réglages.
@@ -360,6 +366,15 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
 
         // --- Écran Workspaces ----------------------------------------------
         Message::Workspaces(msg) => return update_workspaces(state, msg),
+
+        // --- Fiche détaillée ------------------------------------------------
+        Message::WorkspaceDetail(msg) => match msg {
+            WorkspaceDetailMessage::Back => state.screen = Screen::Workspaces,
+            WorkspaceDetailMessage::SelectTab(_) => {
+                screens::workspace_detail::update(&mut state.workspace_detail, &msg)
+            }
+            WorkspaceDetailMessage::Action(action) => return detail_action(state, action),
+        },
 
         // --- Écran Journal -------------------------------------------------
         Message::Journal(msg) => match &msg {
@@ -589,9 +604,146 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             state.last_card_click = Some((id.clone(), now));
             state.last_click = None; // un clic sur une carte n'est pas un clic espace vide
         }
+        WorkspaceMessage::ShowDetails(id) => {
+            state.last_click = None;
+            return open_detail(state, id);
+        }
         _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
     }
     iced::Task::none()
+}
+
+/// Ouvre la fiche détaillée d'un workspace et pré-remplit les statuts bon
+/// marché (config + git local). Les statuts CI/DB/serveur distants restent
+/// vides jusqu'à une actualisation : ils peuvent déclencher Docker ou le réseau.
+fn open_detail(state: &mut LauncherState, id: String) -> iced::Task<Message> {
+    let Some(ws) = state.workspaces.iter().find(|w| w.id == id).cloned() else {
+        return iced::Task::none();
+    };
+
+    let git = if crate::git::manager::git_is_repo(&ws.workflows_dir) {
+        let parsed = crate::git::manager::git_status(&ws.workflows_dir);
+        crate::workspaces::status_data::GitStatus {
+            remote_url: crate::git::manager::git_remote_url(&ws.workflows_dir, None)
+                .or_else(|| ws.git.remote_url.clone()),
+            branch: parsed.branch,
+            dirty: Some(parsed.dirty),
+            ahead: Some(parsed.ahead),
+            behind: Some(parsed.behind),
+            last_commit: None,
+        }
+    } else {
+        crate::workspaces::status_data::GitStatus {
+            remote_url: ws.git.remote_url.clone(),
+            ..Default::default()
+        }
+    };
+
+    let ci = crate::workspaces::status_data::CiStatus {
+        enabled: Some(ws.git.ci_enabled),
+        ..Default::default()
+    };
+    let db = crate::workspaces::status_data::DbStatus {
+        mode: Some(
+            match ws.db.mode {
+                crate::core::models::DbMode::MANAGED => "managed",
+                crate::core::models::DbMode::NONE => "none",
+            }
+            .to_string(),
+        ),
+        ..Default::default()
+    };
+    let server = crate::workspaces::status_data::ServerStatus {
+        url: if ws.server.enabled {
+            Some(crate::remote::deploy::server_remote_url(
+                &ws.server,
+                Some(&ws.id),
+            ))
+        } else {
+            None
+        },
+        ..Default::default()
+    };
+
+    state.workspace_detail = screens::workspace_detail::State {
+        workspace_id: Some(ws.id.clone()),
+        workspace_name: ws.name.clone(),
+        status: ws.state,
+        tab: state.workspace_detail.tab,
+        git,
+        ci,
+        db,
+        server,
+    };
+    state.screen = Screen::WorkspaceDetail;
+    iced::Task::none()
+}
+
+/// Exécute une action de la fiche détaillée via le manager (tâche bloquante).
+fn detail_action(state: &mut LauncherState, action: WorkspaceAction) -> iced::Task<Message> {
+    let Some(id) = state.workspace_detail.workspace_id.clone() else {
+        return iced::Task::none();
+    };
+    state.workspaces_screen.busy.insert(id.clone());
+    match action {
+        WorkspaceAction::SyncGit | WorkspaceAction::PushGit => {
+            workspace_op(state, id, "Synchronisation", |manager, id| {
+                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                manager.sync_git(&ws, true).map_err(WorkspaceOpError::Other)
+            })
+        }
+        WorkspaceAction::PullGit => workspace_op(state, id, "Import", |manager, id| {
+            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+            manager._import_workflows(&ws);
+            Ok(())
+        }),
+        WorkspaceAction::EnableCi => workspace_op(state, id, "Activation CI", |manager, id| {
+            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+            manager
+                .enable_ci(&ws)
+                .map(|_| ())
+                .map_err(WorkspaceOpError::Other)
+        }),
+        WorkspaceAction::DisableCi => {
+            workspace_op(state, id, "Désactivation CI", |manager, id| {
+                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                manager
+                    .disable_ci(&ws)
+                    .map(|_| ())
+                    .map_err(WorkspaceOpError::Other)
+            })
+        }
+        WorkspaceAction::ApplyMigrations => workspace_op(state, id, "Migrations", |manager, id| {
+            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+            manager
+                .run_migration(&ws)
+                .map(|_| ())
+                .map_err(WorkspaceOpError::Other)
+        }),
+        WorkspaceAction::InstallServer => {
+            workspace_op(state, id, "Installation serveur", |manager, id| {
+                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                manager
+                    .install_server(&ws, &ws.server.clone())
+                    .map(|_| ())
+                    .map_err(WorkspaceOpError::Other)
+            })
+        }
+        WorkspaceAction::Publish => workspace_op(state, id, "Publication", |manager, id| {
+            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+            manager.publish(&ws).map_err(WorkspaceOpError::Other)
+        }),
+        WorkspaceAction::DisableServer => {
+            workspace_op(state, id, "Désactivation serveur", |manager, id| {
+                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                manager
+                    .disable_server(&ws)
+                    .map(|_| ())
+                    .map_err(WorkspaceOpError::Other)
+            })
+        }
+        _ => iced::Task::none(),
+    }
 }
 
 fn open_workspace(state: &LauncherState, id: String) -> iced::Task<Message> {
@@ -656,9 +808,16 @@ mod tests {
     use super::tasks::{directory_name, unique_dir};
     use super::*;
     use crate::core::models::AppConfig;
+    use std::sync::Mutex;
+
+    // Le drapeau d'arrêt est un `AtomicBool` global : les tests qui le lisent
+    // ou l'écrivent doivent se sérialiser, sinon l'un observe l'état posé par
+    // l'autre (échec intermittent).
+    static SHUTDOWN_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn test_shutdown_flag() {
+        let _guard = SHUTDOWN_TEST_LOCK.lock().unwrap();
         clear_shutdown();
         assert!(!shutdown_requested());
         request_shutdown();
@@ -701,7 +860,12 @@ mod tests {
 
     #[test]
     fn test_view_builds_for_every_screen() {
-        for screen in [Screen::Workspaces, Screen::Journal, Screen::Settings] {
+        for screen in [
+            Screen::Workspaces,
+            Screen::WorkspaceDetail,
+            Screen::Journal,
+            Screen::Settings,
+        ] {
             let state = LauncherState {
                 screen,
                 ..Default::default()
@@ -757,6 +921,7 @@ mod tests {
 
     #[test]
     fn test_close_requested_sets_shutdown_without_closing_window() {
+        let _guard = SHUTDOWN_TEST_LOCK.lock().unwrap();
         let mut state = LauncherState::default();
         let win_id = iced::window::Id::unique();
         state.window_id = Some(win_id);
@@ -775,6 +940,7 @@ mod tests {
 
     #[test]
     fn test_tick_does_not_close_when_busy() {
+        let _guard = SHUTDOWN_TEST_LOCK.lock().unwrap();
         clear_shutdown();
         request_shutdown();
         let mut state = LauncherState::default();
@@ -791,6 +957,7 @@ mod tests {
 
     #[test]
     fn test_tick_closes_when_busy_empty() {
+        let _guard = SHUTDOWN_TEST_LOCK.lock().unwrap();
         clear_shutdown();
         request_shutdown();
         let mut state = LauncherState::default();

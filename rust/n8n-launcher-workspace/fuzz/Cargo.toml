@@ -1,0 +1,38 @@
+[package]
+name = "n8n-launcher-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+# Le crate de fuzz est un workspace séparé : il ne doit pas être compilé par
+# `cargo test --workspace` (les sanitizers exigent une toolchain nightly).
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+n8n-launcher = { path = ".." }
+serde_json = "1"
+
+[[bin]]
+name = "redaction"
+path = "fuzz_targets/redaction.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "exports"
+path = "fuzz_targets/exports.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "container_labels"
+path = "fuzz_targets/container_labels.rs"
+test = false
+doc = false
+bench = false

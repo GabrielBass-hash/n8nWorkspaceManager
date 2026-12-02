@@ -31,6 +31,10 @@ fn header(state: &LauncherState) -> Element<'_, Message> {
             "Vos workspaces",
             "Gérez vos instances n8n isolées, leur base et leur synchronisation.",
         ),
+        Screen::WorkspaceDetail => (
+            "Détail du workspace",
+            "Git, CI, base de données et serveur distant.",
+        ),
         Screen::Journal => (
             "Journal",
             "Événements récents du lanceur et des workspaces.",
@@ -44,22 +48,24 @@ fn header(state: &LauncherState) -> Element<'_, Message> {
     ]
     .spacing(Spacing::XS);
 
-    let action: Element<'_, Message> = if state.screen == Screen::Workspaces {
-        // Pas de bouton "Nouveau" dans l'en-tête : le clic sur l'espace vide
-        // (état vide) crée directement une carte avec le sample name.
-        Space::new().width(0.0).into()
-    } else {
-        let msg = if state.screen == Screen::Journal {
-            Message::Journal(screens::journal::JournalMessage::Refresh)
+    let action: Element<'_, Message> =
+        if matches!(state.screen, Screen::Workspaces | Screen::WorkspaceDetail) {
+            // Pas de bouton "Nouveau" dans l'en-tête : le clic sur l'espace vide
+            // (état vide) crée directement une carte avec le sample name. La fiche
+            // détaillée porte son propre bouton « Retour ».
+            Space::new().width(0.0).into()
         } else {
-            Message::Settings(screens::settings::SettingsMessage::CheckUpdates)
+            let msg = if state.screen == Screen::Journal {
+                Message::Journal(screens::journal::JournalMessage::Refresh)
+            } else {
+                Message::Settings(screens::settings::SettingsMessage::CheckUpdates)
+            };
+            button(text("Actualiser").size(FontSize::MD))
+                .on_press(msg)
+                .padding([Spacing::MD - 1.0, Spacing::LG])
+                .style(theme::ghost_button)
+                .into()
         };
-        button(text("Actualiser").size(FontSize::MD))
-            .on_press(msg)
-            .padding([Spacing::MD - 1.0, Spacing::LG])
-            .style(theme::ghost_button)
-            .into()
-    };
 
     let top = row![heading, Space::new().width(Length::Fill), action]
         .spacing(Spacing::XL - 4.0)
@@ -89,6 +95,7 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
                 pending_delete(state),
             )
         }
+        Screen::WorkspaceDetail => screens::workspace_detail::view(&state.workspace_detail),
         Screen::Journal => screens::journal::view(&state.journal),
         Screen::Settings => screens::settings::view(&state.settings),
     };
