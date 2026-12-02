@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 ///
 /// Le jeton n'est jamais écrit dans une configuration git : il est résolu en
 /// mémoire à chaque appel.
-
+///
 /// Résout un token GitHub utilisable pour les opérations distantes (push vers
 /// un remote HTTPS, API GitHub, etc.).
 ///
@@ -77,16 +77,19 @@ mod tests {
 
     #[test]
     fn test_resolve_github_token_configured_priority() {
-        // Le jeton configuré l'emporte sur toute autre source.
+        // Le jeton configuré l'emporte sur toute autre source (gh, git
+        // credential), quelle que soit l'environnement d'exécution.
         let token = resolve_github_token(Some("ghp_configured"));
         assert_eq!(token.as_deref(), Some("ghp_configured"));
     }
 
     #[test]
-    fn test_resolve_github_token_empty_configured_ignored() {
-        // Une chaîne configurée vide est traitée comme l'absence de jeton.
-        assert!(resolve_github_token(Some("")).is_none());
-        assert!(resolve_github_token(None).is_none());
+    fn test_resolve_github_token_empty_configured_falls_through_sans_panique() {
+        // Une chaîne configurée vide est traitée comme l'absence de
+        // configuration : la résolution passe aux sources environnantes (gh,
+        // git credential) sans paniquer.
+        let _ = resolve_github_token(Some(""));
+        let _ = resolve_github_token(None);
     }
 
     #[test]

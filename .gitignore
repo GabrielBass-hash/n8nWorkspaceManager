@@ -4,11 +4,13 @@ dist/
 build/
 
 # Local launcher state and secrets (never source)
+# Les motifs de répertoires sont ancrés à la racine : sans le `/` initial,
+# `workspaces/` masquait aussi `src/workspaces/` (fichiers source Rust).
 *.env
 *.env.*
-state/
-logs/
-workspaces/
+/state/
+/logs/
+/workspaces/
 
 # SQLite / database files (launcher state, never source)
 *.db

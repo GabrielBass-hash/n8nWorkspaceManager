@@ -1,7 +1,7 @@
 //! Owner bootstrap: n8n owner account and API key.
 //! Port de `src/n8n_launcher/n8n/owner.rs`.
 
-use crate::n8n::scopes::REQUIRED_WORKFLOW_SCOPES;
+use crate::n8n::scopes::API_SCOPES;
 use reqwest::blocking::Client;
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -155,7 +155,7 @@ impl OwnerSetup {
             &format!("{root}/rest/api-keys"),
             &serde_json::json!({
                 "label": "n8n-launcher",
-                "scopes": REQUIRED_WORKFLOW_SCOPES,
+                "scopes": API_SCOPES,
                 "expiresAt": 0,
             }),
         )?;

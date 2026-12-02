@@ -7,4 +7,4 @@ pub mod owner;
 pub mod scopes;
 pub mod workflows;
 
-pub use scopes::REQUIRED_WORKFLOW_SCOPES;
+pub use scopes::API_SCOPES;

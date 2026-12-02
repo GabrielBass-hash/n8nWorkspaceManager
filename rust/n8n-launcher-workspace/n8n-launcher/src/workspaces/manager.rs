@@ -4,9 +4,13 @@
 use crate::core::config::ConfigStore;
 use crate::core::models::{AppConfig, DbConfig, DbMode, ServerConfig, Workspace, WorkspaceState};
 use crate::core::paths;
+use crate::database::layout;
+use crate::database::migrations::MigrationRunner;
 use crate::docker::compose;
 use crate::docker::manager::{DockerManager, compose_project_name};
+use crate::remote::deploy::{PENDING_EXECUTION_STATUSES, TERMINAL_EXECUTION_STATUSES};
 use crate::workspaces::ci;
+use crate::workspaces::status_data::{CiStatus, DbStatus};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -176,6 +180,114 @@ mod tests {
         assert!(ws2.git.ci_enabled);
         let ws3 = manager.disable_ci(&ws2).unwrap();
         assert!(!ws3.git.ci_enabled);
+    }
+
+    #[test]
+    fn test_db_status_mode_none_sans_docker() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = Workspace::new(
+            "ws-db".to_string(),
+            "DB".to_string(),
+            tmpdir.path().join("wsdb"),
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        let status = manager.db_status(&ws);
+        assert_eq!(status.mode.as_deref(), Some("none"));
+        assert_eq!(status.pending_migrations, None);
+        assert_eq!(status.last_migration, None);
+        assert_eq!(status.schema_version, None);
+    }
+
+    fn enable_server_on_workspace(manager: &WorkspaceManager, id: &str, enabled: bool) {
+        let id = id.to_string();
+        manager
+            .store
+            .mutate(|config: &mut AppConfig| {
+                if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == id) {
+                    w.server.enabled = enabled;
+                }
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn test_server_execution_status_serveur_non_configure() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = Workspace::new(
+            "ws-srv".to_string(),
+            "Srv".to_string(),
+            tmpdir.path().join("wss"),
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        let id = ws.id.clone();
+        manager
+            .store
+            .mutate(|config| {
+                config.workspaces.push(ws);
+            })
+            .unwrap();
+        // Serveur non activé : chaîne vide.
+        assert_eq!(manager.server_execution_status(&id), "");
+    }
+
+    #[test]
+    fn test_server_execution_status_ssh_indisponible() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = Workspace::new(
+            "ws-srv2".to_string(),
+            "Srv2".to_string(),
+            tmpdir.path().join("wss2"),
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        let id = ws.id.clone();
+        manager
+            .store
+            .mutate(|config| {
+                config.workspaces.push(ws);
+            })
+            .unwrap();
+        enable_server_on_workspace(&manager, &id, true);
+        let status = manager.server_execution_status(&id);
+        // SSH indisponible : le statut est dégradé proprement (finished = null).
+        let parsed: serde_json::Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(parsed.get("finished").and_then(|v| v.as_bool()), None);
+    }
+
+    #[test]
+    fn test_server_status_serveur_desactive() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = Workspace::new(
+            "ws-srv3".to_string(),
+            "Srv3".to_string(),
+            tmpdir.path().join("wss3"),
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        let id = ws.id.clone();
+        manager
+            .store
+            .mutate(|config| {
+                config.workspaces.push(ws);
+            })
+            .unwrap();
+        let status = manager.server_status(&id);
+        let parsed: serde_json::Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(parsed.get("enabled").and_then(|v| v.as_bool()), Some(false));
     }
 }
 
@@ -875,6 +987,9 @@ impl WorkspaceManager {
 
     pub fn disable_ci(&self, workspace: &Workspace) -> Result<Workspace, String> {
         let id = workspace.id.clone();
+        // Supprime les fichiers du harness CI générés (marqués GENERATED) du
+        // dépôt du workspace.
+        crate::workspaces::ci::remove_generated_files(&workspace.workflows_dir);
         self.store
             .mutate(|config: &mut AppConfig| {
                 if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == id) {
@@ -921,6 +1036,76 @@ impl WorkspaceManager {
     ) -> String {
         // delegate to ci? Python builds a JSON string. Minimal: serialize.
         serde_json::to_string(&selected).unwrap_or_default()
+    }
+
+    /// Statut CI du workspace : harness local, sélection et dernière run GitHub.
+    pub fn ci_status(&self, workspace: &Workspace) -> CiStatus {
+        let repo_path =
+            crate::workspaces::ci::github_repo_path(self.git_remote_url(workspace).as_deref());
+        let token = self.github_token();
+        crate::workspaces::ci::ci_status(
+            &workspace.workflows_dir,
+            repo_path.as_deref(),
+            token.as_deref(),
+        )
+    }
+
+    /// État de la base de données d'un workspace : version du schéma, migrations
+    /// en attente, dernière migration appliquée (meilleur effort : sans Docker
+    /// ou sans conteneur actif, seul le mode est renseigné).
+    pub fn db_status(&self, workspace: &Workspace) -> DbStatus {
+        let mut status = DbStatus {
+            mode: Some(match workspace.db.mode {
+                DbMode::MANAGED => "managed".to_string(),
+                DbMode::NONE => "none".to_string(),
+            }),
+            ..Default::default()
+        };
+        if workspace.db.mode != DbMode::MANAGED {
+            return status;
+        }
+        let compose_file = match paths::compose_file(&workspace.id) {
+            Ok(p) if p.exists() => p,
+            _ => return status,
+        };
+        let runner = MigrationRunner::new(self.docker.as_ref().clone());
+        let migrations_dir = workspace.workflows_dir.join("db").join("migrations");
+        let all = layout::migrate_files(&migrations_dir);
+        if let Ok(applied) = runner.applied(workspace, &compose_file) {
+            let mut applied: Vec<String> = applied.into_iter().collect();
+            applied.sort();
+            let applied_set: std::collections::HashSet<&str> = applied
+                .iter()
+                .filter_map(|m| std::path::Path::new(m).file_name().and_then(|n| n.to_str()))
+                .collect();
+            let pending: Vec<_> = all
+                .iter()
+                .filter(|m| {
+                    !applied_set.contains(m.file_name().and_then(|n| n.to_str()).unwrap_or(""))
+                })
+                .collect();
+            status.pending_migrations = Some(pending.len() as i32);
+            status.last_migration = applied.last().cloned();
+            status.schema_version = Some(applied.len().to_string());
+        }
+        status
+    }
+
+    /// Applique les migrations en attente de la base de données du workspace
+    /// via ``docker compose exec … psql`` (idempotent).
+    pub fn run_migration(&self, workspace: &Workspace) -> Result<Vec<String>, String> {
+        if workspace.db.mode != DbMode::MANAGED {
+            return Ok(Vec::new());
+        }
+        let compose_file = paths::compose_file(&workspace.id).map_err(|e| e.to_string())?;
+        if !compose_file.exists() {
+            return Ok(Vec::new());
+        }
+        let runner = MigrationRunner::new(self.docker.as_ref().clone());
+        let migrations_dir = workspace.workflows_dir.join("db").join("migrations");
+        runner
+            .apply(workspace, &migrations_dir, &compose_file)
+            .map_err(|e| e.to_string())
     }
 
     pub fn _ensure_workspace_branch(&self, workspace: &Workspace) -> Option<String> {
@@ -1168,8 +1353,64 @@ impl WorkspaceManager {
         crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default()
     }
 
-    pub fn server_execution_status(&self, _workspace_id: &str) -> String {
-        String::new()
+    /// Statut d'exécution distant : lit le marqueur ``last-deploy.json`` par SSH
+    /// et en déduit le drapeau ``finished`` d'après
+    /// ``TERMINAL_EXECUTION_STATUSES`` / ``PENDING_EXECUTION_STATUSES``.
+    ///
+    /// Retourne un objet JSON ``{"status": ..., "finished": ...}`` (``finished``
+    /// vaut ``null`` quand le statut n'est ni terminal ni en attente), ou une
+    /// chaîne vide quand le serveur n'est pas configuré.
+    pub fn server_execution_status(&self, workspace_id: &str) -> String {
+        let (_ws, server) = match self._server_config(workspace_id) {
+            Ok(v) => v,
+            Err(_) => return String::new(),
+        };
+        if !server.enabled {
+            return String::new();
+        }
+        let path = crate::remote::deploy::marker_path(&server, Some(&_ws.id));
+        let output =
+            crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default();
+        let marker: serde_json::Value =
+            serde_json::from_str(output.trim()).unwrap_or(serde_json::json!({}));
+        let status = marker.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        let finished = if TERMINAL_EXECUTION_STATUSES.contains(&status) {
+            Some(true)
+        } else if PENDING_EXECUTION_STATUSES.contains(&status) {
+            Some(false)
+        } else {
+            None
+        };
+        serde_json::to_string(&serde_json::json!({
+            "status": status,
+            "finished": finished,
+        }))
+        .unwrap_or_default()
+    }
+
+    /// Statut agrégé du serveur distant pour un workspace : santé, dernier
+    /// déploiement et dernière exécution.
+    pub fn server_status(&self, workspace_id: &str) -> String {
+        let (_ws, server) = match self._server_config(workspace_id) {
+            Ok(v) => v,
+            Err(_) => return String::new(),
+        };
+        if !server.enabled {
+            return serde_json::to_string(&serde_json::json!({
+                "enabled": false,
+            }))
+            .unwrap_or_default();
+        }
+        let health = self.server_health(workspace_id, 5.0);
+        let deploy = self.server_deploy_status(workspace_id);
+        let execution = self.server_execution_status(workspace_id);
+        serde_json::to_string(&serde_json::json!({
+            "enabled": true,
+            "health": health,
+            "deploy": deploy,
+            "execution": execution,
+        }))
+        .unwrap_or_default()
     }
 
     pub fn _secrets_remote_path(&self, workspace: &Workspace) -> String {

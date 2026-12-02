@@ -11,15 +11,7 @@ pub const REMOTE_STATUS_CAPABILITY: &str = "__N8N_LAUNCHER_STATUS_V1__";
 pub const TERMINAL_EXECUTION_STATUSES: &[&str] = &["canceled", "crashed", "error", "success"];
 pub const PENDING_EXECUTION_STATUSES: &[&str] = &["new", "running", "waiting", "unknown"];
 
-// n8n scope list shared with local bootstrap; duplicated as strings here.
-pub const REQUIRED_WORKFLOW_SCOPES: &[&str] = &[
-    "workflow:read",
-    "workflow:write",
-    "workflow:execute",
-    "credential:read",
-    "credential:write",
-    "credential:list",
-];
+use crate::n8n::scopes::API_SCOPES;
 
 const TEMPLATE_HOOK: &str = include_str!("templates/hook.txt");
 const TEMPLATE_DEPLOY: &str = include_str!("templates/deploy.txt");
@@ -109,10 +101,7 @@ pub fn render_deploy_script() -> String {
         "__PENDING_STATUSES__",
         &status_set_literal(PENDING_EXECUTION_STATUSES),
     );
-    content = content.replace(
-        "__API_KEY_SCOPES__",
-        &list_literal(REQUIRED_WORKFLOW_SCOPES),
-    );
+    content = content.replace("__API_KEY_SCOPES__", &list_literal(API_SCOPES));
     content
 }
 
@@ -213,5 +202,36 @@ mod tests {
     fn test_status_sets() {
         assert!(TERMINAL_EXECUTION_STATUSES.contains(&"success"));
         assert!(PENDING_EXECUTION_STATUSES.contains(&"running"));
+    }
+
+    #[test]
+    fn test_render_preserve_dollar_and_brace() {
+        let mut c = cfg();
+        c.base_dir = "${HOME}/n8n-launcher/ws-1".to_string();
+        let hook = render_hook(&c, Some("ws-1"));
+        assert!(hook.contains("${HOME}/n8n-launcher/ws-1"));
+        assert!(hook.contains("$"));
+        assert!(hook.contains("{"));
+        assert!(hook.contains("}"));
+        let deploy = render_deploy_script();
+        // Le script généré ne réinterprète pas ${} ni $.
+        assert!(!deploy.contains("__N8N_IMAGE__"));
+    }
+
+    #[test]
+    fn test_render_no_residual_token() {
+        let c = cfg();
+        let hook = render_hook(&c, Some("ws-1"));
+        let deploy = render_deploy_script();
+        for token in ["ghp_", "github_pat_", "sk-", "@github.com"] {
+            assert!(
+                !hook.contains(token),
+                "jeton résiduel dans le hook : {token}"
+            );
+            assert!(
+                !deploy.contains(token),
+                "jeton résiduel dans le deploy : {token}"
+            );
+        }
     }
 }

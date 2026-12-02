@@ -1,6 +1,8 @@
 //! CI harness for a workspace's own repo.
 //! Port de `src/n8n_launcher/workspaces/ci.py`.
 
+use crate::github::api::{GitHubClient, list_workflow_runs};
+use crate::workspaces::status_data::CiStatus;
 use lazy_static::lazy_static;
 use regex::Regex;
 use serde_json::Value;
@@ -23,8 +25,11 @@ pub const GENERATED_MARKER: &str = "n8n-launcher : généré — ne pas modifier
 /// Nom du secret GitHub contenant les credentials.
 pub const SECRET_NAME: &str = "N8N_CI_CREDENTIALS";
 
-/// Fichiers supprimés quand la CI est désactivée (tests.json est conservé).
-pub const DISABLE_FILES: &[&str] = &[WORKFLOW_FILE, VALIDATE_FILE, RUNNER_FILE];
+/// Fichiers du harness CI supprimés quand la CI est désactivée.
+///
+/// Seuls les fichiers portant le marqueur ``GENERATED_MARKER`` sont supprimés :
+/// un fichier rédigé à la main est conservé.
+pub const DISABLE_FILES: &[&str] = &[WORKFLOW_FILE, VALIDATE_FILE, RUNNER_FILE, SELECTION_FILE];
 
 /// Types de déclencheurs manuels pouvant démarrer une exécution depuis l'éditeur.
 pub const MANUAL_TRIGGER_TYPES: &[&str] = &[
@@ -190,6 +195,71 @@ pub fn write_selection(workflows_dir: &Path, selected: &HashSet<String>) {
     let data = serde_json::json!({ "selected": sorted });
     let content = serde_json::to_string_pretty(&data).unwrap_or_default() + "\n";
     let _ = std::fs::write(&path, content);
+}
+
+/// Retourne True si le fichier de relpath *rel* porte le marqueur
+/// ``GENERATED_MARKER`` (c'est-à-dire qu'il a été généré par le launcher).
+fn is_generated_file(workflows_dir: &Path, rel: &str) -> bool {
+    let path = workflows_dir.join(rel);
+    std::fs::read_to_string(&path)
+        .map(|content| content.contains(GENERATED_MARKER))
+        .unwrap_or(false)
+}
+
+/// Supprime les fichiers du harness CI qui portent le marqueur
+/// ``GENERATED_MARKER``. Les fichiers rédigés à la main (sans marqueur, par
+/// exemple une sélection de pipelines persiste par l'utilisateur) sont
+/// conservés.
+pub fn remove_generated_files(workflows_dir: &Path) {
+    for rel in DISABLE_FILES {
+        let path = workflows_dir.join(rel);
+        if path.is_file() && is_generated_file(workflows_dir, rel) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Calcule le statut CI d'un workspace.
+///
+/// Lit les fichiers locaux (présence du harness, sélection de pipelines) et,
+/// quand un dépôt et un jeton sont disponibles, la dernière exécution GitHub
+/// du workflow (meilleur effort : une erreur réseau n'empêche pas le retour
+/// d'un statut partiel).
+pub fn ci_status(workflows_dir: &Path, repo_path: Option<&str>, token: Option<&str>) -> CiStatus {
+    let mut status = CiStatus::default();
+
+    // Harness CI présent dans le dépôt du workspace.
+    let workflow_path = workflows_dir.join(WORKFLOW_FILE);
+    status.enabled = Some(workflow_path.is_file());
+    if status.enabled == Some(true) {
+        status.workflow_file = Some(WORKFLOW_FILE.to_string());
+    }
+
+    // Sélection de pipelines persistée.
+    let selected = read_selection(workflows_dir);
+    status.selected_count = Some(selected.len());
+
+    // Dernière exécution GitHub du workflow (meilleur effort).
+    if let Some(repo) = repo_path
+        && let Some(token) = token
+        && let Ok(client) = GitHubClient::new(token, 30)
+        && let Ok(runs) = list_workflow_runs(&client, repo, WORKFLOW_FILE)
+        && let Some(first) = runs.first()
+        && let Some(obj) = first.as_object()
+    {
+        status.last_run_status = obj
+            .get("conclusion")
+            .and_then(|v| v.as_str())
+            .or_else(|| obj.get("status").and_then(|v| v.as_str()))
+            .map(|s| s.to_string());
+        status.last_run_at = obj
+            .get("updated_at")
+            .or_else(|| obj.get("created_at"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+    }
+
+    status
 }
 
 /// Retourne True quand le type de node n8n est un déclencheur (le type se termine par Trigger).
@@ -884,5 +954,81 @@ mod tests {
         let runner_entry = files.iter().find(|(p, _)| p == RUNNER_FILE).unwrap();
         let runner = runner_entry.1.as_str();
         assert!(runner.contains("docker.n8n.io/n8nio/n8n:2.40.0"));
+    }
+
+    #[test]
+    fn test_disable_files_quatre_entrees() {
+        assert_eq!(DISABLE_FILES.len(), 4);
+        assert!(DISABLE_FILES.contains(&WORKFLOW_FILE));
+        assert!(DISABLE_FILES.contains(&VALIDATE_FILE));
+        assert!(DISABLE_FILES.contains(&RUNNER_FILE));
+        assert!(DISABLE_FILES.contains(&SELECTION_FILE));
+    }
+
+    #[test]
+    fn test_remove_generated_files_supprime_seulement_les_generees() {
+        let dir = tempfile::tempdir().unwrap();
+        // Fichiers générés : portent le marqueur.
+        for rel in DISABLE_FILES {
+            let path = dir.path().join(rel);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(
+                &path,
+                format!("{GENERATED_MARKER}\ncontenu généré de {rel}"),
+            );
+        }
+        // Fichier hors de la liste : ne doit pas être touché.
+        let hors_liste = dir.path().join("README.md");
+        let _ = std::fs::write(&hors_liste, "contenu fait main");
+
+        remove_generated_files(dir.path());
+
+        for rel in DISABLE_FILES {
+            assert!(
+                !dir.path().join(rel).exists(),
+                "{rel} aurait dû être supprimé"
+            );
+        }
+        assert!(hors_liste.exists());
+    }
+
+    #[test]
+    fn test_remove_generated_files_conserve_non_genere() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(WORKFLOW_FILE);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, "contenu fait main (pas de marqueur)");
+        remove_generated_files(dir.path());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn test_ci_status_local_harness_et_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        // Harness présent + sélection de 2 pipelines.
+        let wf = dir.path().join(WORKFLOW_FILE);
+        if let Some(parent) = wf.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&wf, format!("{GENERATED_MARKER}\nname: n8n-launcher CI\n"));
+        let sel = dir.path().join(CI_DIR).join(SELECTION_FILE);
+        if let Some(parent) = sel.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(
+            &sel,
+            "{\n  \"selected\": [\"n8nPipelines/a.json\", \"n8nPipelines/b.json\"]\n}\n",
+        );
+
+        let status = ci_status(dir.path(), None, None);
+        assert_eq!(status.enabled, Some(true));
+        assert_eq!(status.workflow_file.as_deref(), Some(WORKFLOW_FILE));
+        assert_eq!(status.selected_count, Some(2));
+        // Aucun dépôt/jeton : pas de dernière run.
+        assert!(status.last_run_status.is_none());
     }
 }
