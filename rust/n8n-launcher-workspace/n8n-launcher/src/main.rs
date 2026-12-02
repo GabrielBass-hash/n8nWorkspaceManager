@@ -9,7 +9,7 @@ use std::sync::Arc;
 use n8n_launcher::core::config::ConfigStore;
 use n8n_launcher::core::filelock::acquire_single_instance_lock;
 use n8n_launcher::core::paths::config_dir;
-use n8n_launcher::docker::manager::{resolve_docker_command, DockerManager};
+use n8n_launcher::docker::manager::{DockerManager, resolve_docker_command};
 use n8n_launcher::monitoring::bootstrap::bootstrap_logging;
 use n8n_launcher::workspaces::manager::WorkspaceManager;
 
@@ -35,13 +35,14 @@ fn main() -> ExitCode {
     let store = Arc::new(ConfigStore::new(launcher_db));
 
     // Exactly one launcher process may hold the config + compose files at a time.
-    let mut instance_lock = match acquire_single_instance_lock(config_dir().expect("config dir").as_path()) {
-        Ok(lock) => lock,
-        Err(_) => {
-            eprintln!("Une autre instance de l'application est déjà en cours d'exécution.");
-            return ExitCode::SUCCESS;
-        }
-    };
+    let mut instance_lock =
+        match acquire_single_instance_lock(config_dir().expect("config dir").as_path()) {
+            Ok(lock) => lock,
+            Err(_) => {
+                eprintln!("Une autre instance de l'application est déjà en cours d'exécution.");
+                return ExitCode::SUCCESS;
+            }
+        };
 
     let monitor = match bootstrap_logging() {
         Ok(store) => {
@@ -112,12 +113,7 @@ fn main() -> ExitCode {
     })();
 
     // Ordered shutdown — bracketed like the Python `main()` finally block.
-    let _ = n8n_launcher::app::close_session(
-        &*store,
-        &*docker,
-        started,
-        monitor.as_deref(),
-    );
+    let _ = n8n_launcher::app::close_session(&*store, &*docker, started, monitor.as_deref());
     let _ = instance_lock.release();
     if let Some(m) = monitor {
         let _ = m.close();

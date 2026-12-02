@@ -3,7 +3,7 @@
 //! Découplage total : la vue n'appelle ni manager, ni disque, ni réseau ;
 //! la sélection/filtrage pur est ici, les effets sont émis en `Message`.
 
-use iced::widget::{button, column, container, row, text, Space};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Element, Length};
 
 use crate::app::Message;
@@ -115,10 +115,22 @@ pub fn visible_workspaces<'a>(state: &'a State, workspaces: &'a [Workspace]) -> 
 /// Compteurs dérivés. Pur, hors `view`.
 pub fn counts(workspaces: &[Workspace]) -> (usize, usize, usize, usize, usize) {
     let total = workspaces.len();
-    let running = workspaces.iter().filter(|w| w.state == WorkspaceState::RUNNING).count();
-    let stopped = workspaces.iter().filter(|w| w.state == WorkspaceState::STOPPED).count();
-    let starting = workspaces.iter().filter(|w| w.state == WorkspaceState::STARTING).count();
-    let errors = workspaces.iter().filter(|w| w.state == WorkspaceState::ERROR).count();
+    let running = workspaces
+        .iter()
+        .filter(|w| w.state == WorkspaceState::RUNNING)
+        .count();
+    let stopped = workspaces
+        .iter()
+        .filter(|w| w.state == WorkspaceState::STOPPED)
+        .count();
+    let starting = workspaces
+        .iter()
+        .filter(|w| w.state == WorkspaceState::STARTING)
+        .count();
+    let errors = workspaces
+        .iter()
+        .filter(|w| w.state == WorkspaceState::ERROR)
+        .count();
     (total, running, stopped, starting, errors)
 }
 
@@ -154,7 +166,9 @@ pub fn view<'a>(
     .spacing(Spacing::SM)
     .align_y(iced::alignment::Vertical::Center);
 
-    let mut filters = row![search].spacing(Spacing::SM).align_y(iced::alignment::Vertical::Center);
+    let mut filters = row![search]
+        .spacing(Spacing::SM)
+        .align_y(iced::alignment::Vertical::Center);
     let filter_ids: &[&str] = &[
         crate::ui::ids::FILTER_ALL,
         crate::ui::ids::FILTER_STOPPED,
@@ -162,10 +176,16 @@ pub fn view<'a>(
         crate::ui::ids::FILTER_STARTING,
         crate::ui::ids::FILTER_ERROR,
     ];
-    for (((label, state_filter), filter_id), count) in FILTERS.iter().zip(filter_ids.iter()).zip(filter_counts.iter()) {
+    for (((label, state_filter), filter_id), count) in FILTERS
+        .iter()
+        .zip(filter_ids.iter())
+        .zip(filter_counts.iter())
+    {
         let active = state.filter == *state_filter;
         let btn = button(text(format!("{} ({})", label, count)).size(FontSize::SM - 1.0))
-            .on_press(Message::Workspaces(WorkspaceMessage::FilterChanged(*state_filter)))
+            .on_press(Message::Workspaces(WorkspaceMessage::FilterChanged(
+                *state_filter,
+            )))
             .padding([Spacing::SM - 1.0, Spacing::MD])
             .style(components::button::filter_style(active));
         filters = filters.push(container(btn).id(*filter_id));
@@ -196,7 +216,8 @@ pub fn view<'a>(
             ));
         }
     } else {
-        let cards: Vec<WorkspaceCard<'a>> = visible.iter().map(|ws| WorkspaceCard { ws: *ws }).collect();
+        let cards: Vec<WorkspaceCard<'a>> =
+            visible.iter().map(|ws| WorkspaceCard { ws: *ws }).collect();
         page = page.push(grid(state, cards));
     }
 
@@ -257,7 +278,8 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
     let info = status::status_for(ws.state);
 
     // Pilule d'état : toujours une étiquette, jamais un bouton.
-    let status_pill: Element<'a, Message> = components::pill::<Message>(info.label.clone(), info.tone);
+    let status_pill: Element<'a, Message> =
+        components::pill::<Message>(info.label.clone(), info.tone);
 
     let renaming = state.renaming.as_deref() == Some(ws.id.as_str());
 
@@ -268,8 +290,14 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
                 Message::Workspaces(WorkspaceMessage::NameChanged(v))
             }),
             row![
-                components::button::ghost::<Message>("Annuler", Message::Workspaces(WorkspaceMessage::CancelRename)),
-                components::button::primary::<Message>("OK", Message::Workspaces(WorkspaceMessage::SubmitRename)),
+                components::button::ghost::<Message>(
+                    "Annuler",
+                    Message::Workspaces(WorkspaceMessage::CancelRename)
+                ),
+                components::button::primary::<Message>(
+                    "OK",
+                    Message::Workspaces(WorkspaceMessage::SubmitRename)
+                ),
             ]
             .spacing(Spacing::MD - 2.0)
             .align_y(iced::alignment::Vertical::Center)
@@ -286,23 +314,33 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
                 Space::new().width(Length::Fill),
                 status_pill,
                 button(
-                    iced::widget::row![components::icon::<Message>(Icon::Trash, 14.0, theme::DANGER)]
-                        .align_y(iced::alignment::Vertical::Center),
+                    iced::widget::row![components::icon::<Message>(
+                        Icon::Trash,
+                        14.0,
+                        theme::DANGER
+                    )]
+                    .align_y(iced::alignment::Vertical::Center),
                 )
-                .on_press(Message::Workspaces(WorkspaceMessage::RequestDelete(ws.id.clone())))
+                .on_press(Message::Workspaces(WorkspaceMessage::RequestDelete(
+                    ws.id.clone()
+                )))
                 .padding([Spacing::XS, Spacing::SM - 1.0])
                 .style(components::button::bare_button),
             ]
             .spacing(Spacing::MD - 2.0)
             .align_y(iced::alignment::Vertical::Center),
-            text(status::summary_line(ws)).size(FontSize::SM - 1.0).style(theme::muted_text),
+            text(status::summary_line(ws))
+                .size(FontSize::SM - 1.0)
+                .style(theme::muted_text),
         ]
         .spacing(Spacing::SM - 2.0)
     };
 
-    let badges = row![
-        components::badge::<Message>(Icon::Git, "Git", ws.git.enabled),
-    ]
+    let badges = row![components::badge::<Message>(
+        Icon::Git,
+        "Git",
+        ws.git.enabled
+    ),]
     .spacing(Spacing::SM - 2.0);
 
     // Actions (retirées : plus de boutons sur les cartes).
@@ -316,7 +354,9 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
             .width(Length::Fill)
             .padding([Spacing::SM - 2.0, 0.0])
             .style(components::button::bare_button)
-            .on_press(Message::Workspaces(WorkspaceMessage::CardClicked(ws.id.clone()))),
+            .on_press(Message::Workspaces(WorkspaceMessage::CardClicked(
+                ws.id.clone(),
+            ))),
     )
     .into()
 }
@@ -329,13 +369,21 @@ fn delete_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
                 text("Supprimer ce workspace ?").size(FontSize::XL),
             ]
             .spacing(Spacing::MD - 2.0),
-            text(format!("« {name} » sera retiré du lanceur. Ses workflows exportés restent sur le disque."))
-                .size(FontSize::MD)
-                .style(theme::muted_text),
+            text(format!(
+                "« {name} » sera retiré du lanceur. Ses workflows exportés restent sur le disque."
+            ))
+            .size(FontSize::MD)
+            .style(theme::muted_text),
             Space::new().height(Spacing::SM),
             row![
-                components::button::ghost::<Message>("Annuler", Message::Workspaces(WorkspaceMessage::CancelDelete)),
-                components::button::danger::<Message>("Supprimer", Message::Workspaces(WorkspaceMessage::ConfirmDelete(id.to_string()))),
+                components::button::ghost::<Message>(
+                    "Annuler",
+                    Message::Workspaces(WorkspaceMessage::CancelDelete)
+                ),
+                components::button::danger::<Message>(
+                    "Supprimer",
+                    Message::Workspaces(WorkspaceMessage::ConfirmDelete(id.to_string()))
+                ),
             ]
             .spacing(Spacing::MD - 2.0),
         ]
@@ -392,7 +440,10 @@ mod tests {
         let mut state = State::default();
         update(&mut state, &WorkspaceMessage::Rename("ws-1".to_string()));
         assert_eq!(state.renaming.as_deref(), Some("ws-1"));
-        update(&mut state, &WorkspaceMessage::NameChanged("Nouveau nom".to_string()));
+        update(
+            &mut state,
+            &WorkspaceMessage::NameChanged("Nouveau nom".to_string()),
+        );
         assert_eq!(state.edit_name, "Nouveau nom");
         update(&mut state, &WorkspaceMessage::CancelRename);
         assert_eq!(state.renaming, None);
@@ -410,7 +461,10 @@ mod tests {
     #[test]
     fn test_name_changed_stores_name() {
         let mut state = State::default();
-        update(&mut state, &WorkspaceMessage::NameChanged("Mon projet".to_string()));
+        update(
+            &mut state,
+            &WorkspaceMessage::NameChanged("Mon projet".to_string()),
+        );
         assert_eq!(state.edit_name, "Mon projet");
     }
 }

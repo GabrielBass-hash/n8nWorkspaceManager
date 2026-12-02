@@ -94,7 +94,10 @@ pub fn ssh_run_opts(
         } else {
             format!("code {}", output.status.code().unwrap_or(-1))
         };
-        return Err(format!("Commande SSH sur {} échouée : {}", cfg.host, detail));
+        return Err(format!(
+            "Commande SSH sur {} échouée : {}",
+            cfg.host, detail
+        ));
     }
     Ok(stdout)
 }

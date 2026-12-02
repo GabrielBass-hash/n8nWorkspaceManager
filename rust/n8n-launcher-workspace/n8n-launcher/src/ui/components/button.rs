@@ -1,10 +1,10 @@
 //! Composant atomique : bouton avec style unifié.
 
-use iced::widget::{button, text, Button};
+use iced::widget::{Button, button, text};
 use iced::{Element, Theme};
 
-use crate::ui::theme::{self, FontSize, Spacing};
 use crate::ui::components::icon;
+use crate::ui::theme::{self, FontSize, Spacing};
 
 /// Famille de style de bouton.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,19 +43,35 @@ fn bare_style(_theme: &Theme, _status: button::Status) -> button::Style {
 pub fn nav_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let background = if active {
-            iced::Background::Color(iced::Color { a: 0.18, ..theme::ACCENT })
+            iced::Background::Color(iced::Color {
+                a: 0.18,
+                ..theme::ACCENT
+            })
         } else {
             match status {
-                button::Status::Hovered => iced::Background::Color(iced::Color { a: 0.9, ..theme::SURFACE_HOVER }),
+                button::Status::Hovered => iced::Background::Color(iced::Color {
+                    a: 0.9,
+                    ..theme::SURFACE_HOVER
+                }),
                 button::Status::Pressed => iced::Background::Color(theme::SURFACE_HOVER),
-                _ => iced::Background::Color(iced::Color { a: 0.0, ..theme::SURFACE }),
+                _ => iced::Background::Color(iced::Color {
+                    a: 0.0,
+                    ..theme::SURFACE
+                }),
             }
         };
         button::Style {
             background: Some(background),
             text_color: if active { theme::TEXT } else { theme::MUTED },
             border: iced::Border {
-                color: if active { theme::ACCENT } else { iced::Color { a: 0.0, ..theme::BORDER } },
+                color: if active {
+                    theme::ACCENT
+                } else {
+                    iced::Color {
+                        a: 0.0,
+                        ..theme::BORDER
+                    }
+                },
                 width: if active { 1.0 } else { 0.0 },
                 radius: theme::Radius::MD.into(),
             },
@@ -68,7 +84,10 @@ pub fn nav_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Sty
 pub fn filter_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let background = if active {
-            iced::Background::Color(iced::Color { a: 0.24, ..theme::ACCENT })
+            iced::Background::Color(iced::Color {
+                a: 0.24,
+                ..theme::ACCENT
+            })
         } else {
             iced::Background::Color(match status {
                 button::Status::Hovered => theme::SURFACE_HOVER,
@@ -93,11 +112,17 @@ pub fn bare_button(_theme: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: Some(iced::Background::Color(match status {
             button::Status::Hovered => theme::SURFACE_HOVER,
-            _ => iced::Color { a: 0.0, ..theme::SURFACE },
+            _ => iced::Color {
+                a: 0.0,
+                ..theme::SURFACE
+            },
         })),
         text_color: theme::TEXT,
         border: iced::Border {
-            color: iced::Color { a: 0.0, ..theme::BORDER },
+            color: iced::Color {
+                a: 0.0,
+                ..theme::BORDER
+            },
             width: 0.0,
             radius: theme::Radius::SM.into(),
         },
@@ -130,17 +155,26 @@ pub fn action<'a, Message: Clone + 'static>(
 }
 
 /// Bouton principal.
-pub fn primary<'a, Message: Clone + 'static>(label: &'a str, message: Message) -> Button<'a, Message> {
+pub fn primary<'a, Message: Clone + 'static>(
+    label: &'a str,
+    message: Message,
+) -> Button<'a, Message> {
     action(label, message, ButtonKind::Primary)
 }
 
 /// Bouton secondaire.
-pub fn ghost<'a, Message: Clone + 'static>(label: &'a str, message: Message) -> Button<'a, Message> {
+pub fn ghost<'a, Message: Clone + 'static>(
+    label: &'a str,
+    message: Message,
+) -> Button<'a, Message> {
     action(label, message, ButtonKind::Ghost)
 }
 
 /// Bouton dangereux.
-pub fn danger<'a, Message: Clone + 'static>(label: &'a str, message: Message) -> Button<'a, Message> {
+pub fn danger<'a, Message: Clone + 'static>(
+    label: &'a str,
+    message: Message,
+) -> Button<'a, Message> {
     action(label, message, ButtonKind::Danger)
 }
 
@@ -158,7 +192,9 @@ pub fn icon_action<'a, Message: Clone + 'static>(
     ]
     .spacing(Spacing::SM - 1.0)
     .align_y(iced::alignment::Vertical::Center);
-    let mut b = button(row).on_press(message).padding([Spacing::SM, Spacing::LG]);
+    let mut b = button(row)
+        .on_press(message)
+        .padding([Spacing::SM, Spacing::LG]);
     b = match kind {
         ButtonKind::Primary => b.style(theme::primary_button),
         ButtonKind::Ghost => b.style(theme::ghost_button),

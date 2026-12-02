@@ -2,13 +2,13 @@
 //! Port de `src/n8n_launcher/n8n/workflows.rs`.
 
 use crate::n8n::api::N8nApiClient;
-use crate::n8n::exports::{create_payload, export_filename, EXPORT_NAME_RE};
+use crate::n8n::exports::{EXPORT_NAME_RE, create_payload, export_filename};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 /// Contrôle la façon dont la synchronisation traite les workflows distants et locaux.
@@ -91,16 +91,16 @@ impl SyncRunner {
     pub fn stop(&mut self) -> Result<(), String> {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(thread) = self.thread.take() {
-            thread.join().map_err(|_| "erreur de jointure du thread de synchro".to_string())?;
+            thread
+                .join()
+                .map_err(|_| "erreur de jointure du thread de synchro".to_string())?;
         }
         Ok(())
     }
 
     /// Retourne True tant que le thread de synchro est vivant.
     pub fn is_running(&self) -> bool {
-        self.thread
-            .as_ref()
-            .map_or(false, |t| !t.is_finished())
+        self.thread.as_ref().map_or(false, |t| !t.is_finished())
     }
 
     /// Tire chaque workflow distant qui n'est pas encore exporté localement.
@@ -110,7 +110,11 @@ impl SyncRunner {
 
     /// Rafraîchit chaque workflow depuis n8n et supprime les exports locaux obsolètes.
     pub fn export_all(&self, mirror: Option<&Path>) -> Result<SyncReport, String> {
-        export_all(&self.api, &self.workflows_dir, mirror.map(|p| p.to_path_buf()).as_ref())
+        export_all(
+            &self.api,
+            &self.workflows_dir,
+            mirror.map(|p| p.to_path_buf()).as_ref(),
+        )
     }
 
     /// Crée dans n8n chaque workflow JSON présent dans le dossier du workspace.
@@ -266,9 +270,7 @@ pub fn import_all(api: &N8nApiClient, workflows_dir: &PathBuf) -> Result<SyncRep
     if let Ok(rd) = fs::read_dir(workflows_dir) {
         for entry in rd.flatten() {
             let path = entry.path();
-            if path.is_file()
-                && path.extension().and_then(|e| e.to_str()) == Some("json")
-            {
+            if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("json") {
                 paths.push(path);
             }
         }
@@ -278,10 +280,7 @@ pub fn import_all(api: &N8nApiClient, workflows_dir: &PathBuf) -> Result<SyncRep
     let mut pushed = 0u32;
     let mut skipped = 0u32;
     for path in paths {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let export_id = _export_id(stem);
         if !export_id.is_empty() && existing_ids.contains(&export_id) {
             skipped += 1;

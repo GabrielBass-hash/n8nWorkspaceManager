@@ -80,7 +80,8 @@ pub fn export_filename(name: &str, workflow_id: &str) -> String {
 
 /// Retourne le chemin canonique vers lequel l'export d'un workflow est écrit.
 pub fn export_path(root: &Path, name: &str, workflow_id: &str) -> PathBuf {
-    root.join(CANONICAL_DIRNAME).join(export_filename(name, workflow_id))
+    root.join(CANONICAL_DIRNAME)
+        .join(export_filename(name, workflow_id))
 }
 
 /// Retourne l'id n8n porté par un nom de fichier d'export du launcher, sinon
@@ -100,11 +101,7 @@ pub fn parse_export_id(filename: &str) -> Option<String> {
 fn _read_body(path: &Path) -> Option<Value> {
     let data = std::fs::read_to_string(path).ok()?;
     let data: Value = serde_json::from_str(&data).ok()?;
-    if data.is_object() {
-        Some(data)
-    } else {
-        None
-    }
+    if data.is_object() { Some(data) } else { None }
 }
 
 /// Charge un export par son relpath ; ``None`` s'il est inutilisable.
@@ -134,7 +131,10 @@ pub fn create_payload(workflow: &Value) -> Value {
         }
     }
     if !payload.contains_key("settings") {
-        payload.insert("settings".to_string(), Value::Object(serde_json::Map::new()));
+        payload.insert(
+            "settings".to_string(),
+            Value::Object(serde_json::Map::new()),
+        );
     }
     Value::Object(payload)
 }
@@ -145,7 +145,10 @@ mod tests {
 
     #[test]
     fn test_export_filename() {
-        assert_eq!(export_filename("Mon Workflow", "42"), "Mon_Workflow-42.json");
+        assert_eq!(
+            export_filename("Mon Workflow", "42"),
+            "Mon_Workflow-42.json"
+        );
         assert_eq!(export_filename("workflow", ""), "workflow-.json");
     }
 
@@ -153,7 +156,10 @@ mod tests {
     fn test_parse_export_id() {
         assert_eq!(parse_export_id("Meteo-42.json"), Some("42".to_string()));
         assert_eq!(parse_export_id("custom.json"), None);
-        assert_eq!(parse_export_id("n8nPipelines/Meteo-42.json"), Some("42".to_string()));
+        assert_eq!(
+            parse_export_id("n8nPipelines/Meteo-42.json"),
+            Some("42".to_string())
+        );
     }
 
     #[test]

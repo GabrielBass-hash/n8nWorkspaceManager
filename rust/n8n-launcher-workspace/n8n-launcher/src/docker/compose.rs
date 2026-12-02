@@ -1,7 +1,10 @@
 //! Render an isolated Docker Compose project for one workspace.
 //! Port de `src/n8n_launcher/docker/compose.py`.
 
-use crate::core::models::{DbMode, DEFAULT_POSTGRES_IMAGE, N8N_METADATA_DB_NAME, N8N_METADATA_DB_PASSWORD, N8N_METADATA_DB_USER, Workspace};
+use crate::core::models::{
+    DEFAULT_POSTGRES_IMAGE, DbMode, N8N_METADATA_DB_NAME, N8N_METADATA_DB_PASSWORD,
+    N8N_METADATA_DB_USER, Workspace,
+};
 use std::path::{Path, PathBuf};
 
 /// Return the isolated `docker compose` project name for a workspace.
@@ -25,7 +28,13 @@ pub fn render_compose(workspace: &Workspace) -> String {
 /// isolated project regardless of the checkout directory (`workflow`).
 pub fn render_remote_compose(workspace: &Workspace) -> String {
     let name = compose_project_name(workspace);
-    _render(workspace, "./", workspace.server.n8n_port, true, Some(&name))
+    _render(
+        workspace,
+        "./",
+        workspace.server.n8n_port,
+        true,
+        Some(&name),
+    )
 }
 
 /// Render and write the Compose YAML, creating intermediate directories.
@@ -87,9 +96,7 @@ fn _render(
         workflows_mount = workflows_mount
     );
 
-    format!(
-        "{project_line}services:\n{db_service}{service_block}volumes:\n{data_volumes}"
-    )
+    format!("{project_line}services:\n{db_service}{service_block}volumes:\n{data_volumes}")
 }
 
 fn _database_parts(workspace: &Workspace) -> (String, String, String) {
@@ -151,7 +158,10 @@ fn _database_parts(workspace: &Workspace) -> (String, String, String) {
 }
 
 fn _compose_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/").replace('"', "\\\"").to_string()
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .replace('"', "\\\"")
+        .to_string()
 }
 
 #[cfg(test)]

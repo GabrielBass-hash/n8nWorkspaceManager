@@ -51,7 +51,9 @@ impl FileLock {
                 .create(true)
                 .truncate(false)
                 .open(&self.path)
-                .map_err(|e| LockError(format!("Impossible d'ouvrir le fichier de verrou : {e}")))?;
+                .map_err(|e| {
+                    LockError(format!("Impossible d'ouvrir le fichier de verrou : {e}"))
+                })?;
             if f.metadata().map(|m| m.len() == 0).unwrap_or(true) {
                 use std::io::Write;
                 let _ = f.write_all(b"L");

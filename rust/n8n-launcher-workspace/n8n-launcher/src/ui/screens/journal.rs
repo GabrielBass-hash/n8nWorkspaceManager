@@ -1,6 +1,6 @@
 //! Écran **Journal** : recherche + liste d'événements.
 
-use iced::widget::{button, column, container, row, text, Space};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Element, Length};
 
 use crate::app::Message;
@@ -63,7 +63,9 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
     .align_y(iced::alignment::Vertical::Center);
 
     // Filtres de niveau (chips) — progressive disclosure, un clic.
-    let mut filters = row![].spacing(Spacing::SM).align_y(iced::alignment::Vertical::Center);
+    let mut filters = row![]
+        .spacing(Spacing::SM)
+        .align_y(iced::alignment::Vertical::Center);
     for (label, value) in LEVEL_FILTERS {
         let active = state.level.as_deref() == Some(*value);
         let id = match *value {
@@ -75,7 +77,11 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
         };
         let btn = button(text(*label).size(FontSize::SM - 1.0))
             .on_press(Message::Journal(JournalMessage::LevelChanged(
-                if value.is_empty() { None } else { Some(value.to_string()) },
+                if value.is_empty() {
+                    None
+                } else {
+                    Some(value.to_string())
+                },
             )))
             .padding([Spacing::SM - 1.0, Spacing::MD])
             .style(components::button::filter_style(active));
@@ -87,23 +93,34 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
         .events
         .iter()
         .filter(|e| {
-            state.level.as_deref().map_or(true, |l| e.level.eq_ignore_ascii_case(l))
+            state
+                .level
+                .as_deref()
+                .map_or(true, |l| e.level.eq_ignore_ascii_case(l))
         })
         .collect();
 
     let rows: Vec<Element<'a, Message>> = filtered
         .iter()
         .map(|event| {
-            let is_error =
-                event.level.eq_ignore_ascii_case("ERREUR") || event.level.eq_ignore_ascii_case("ERROR");
-            let tone = if is_error { StatusTone::Error } else { StatusTone::Active };
+            let is_error = event.level.eq_ignore_ascii_case("ERREUR")
+                || event.level.eq_ignore_ascii_case("ERROR");
+            let tone = if is_error {
+                StatusTone::Error
+            } else {
+                StatusTone::Active
+            };
             container(
                 column![
                     row![
-                        text(short_timestamp(&event.timestamp)).size(FontSize::XS).style(theme::muted_text),
+                        text(short_timestamp(&event.timestamp))
+                            .size(FontSize::XS)
+                            .style(theme::muted_text),
                         components::pill::<Message>(event.level.clone(), tone),
                         Space::new().width(Length::Fill),
-                        text(event.name.clone()).size(FontSize::XS).style(theme::muted_text),
+                        text(event.name.clone())
+                            .size(FontSize::XS)
+                            .style(theme::muted_text),
                     ]
                     .spacing(Spacing::MD - 2.0)
                     .align_y(iced::alignment::Vertical::Center),
@@ -121,10 +138,7 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
         components::empty_state::<Message>(
             "Journal vide",
             "Effectuez une action (démarrer, arrêter, créer…) pour voir les événements ici.",
-            Some((
-                "Actualiser",
-                Message::Journal(JournalMessage::Refresh),
-            )),
+            Some(("Actualiser", Message::Journal(JournalMessage::Refresh))),
         )
     } else {
         column(rows).spacing(Spacing::SM).into()
@@ -176,12 +190,20 @@ mod update_tests {
             Event::new("a".into(), "INFO".into(), "m".into()),
             Event::new("b".into(), "ERREUR".into(), "m".into()),
         ];
-        update(&mut state, &JournalMessage::LevelChanged(Some("ERREUR".into())));
+        update(
+            &mut state,
+            &JournalMessage::LevelChanged(Some("ERREUR".into())),
+        );
         assert_eq!(state.level, Some("ERREUR".into()));
         let kept: Vec<_> = state
             .events
             .iter()
-            .filter(|e| state.level.as_deref().map_or(true, |l| e.level.eq_ignore_ascii_case(l)))
+            .filter(|e| {
+                state
+                    .level
+                    .as_deref()
+                    .map_or(true, |l| e.level.eq_ignore_ascii_case(l))
+            })
             .collect();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].name, "b");

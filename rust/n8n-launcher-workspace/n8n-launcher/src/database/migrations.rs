@@ -37,11 +37,7 @@ impl MigrationRunner {
     }
 
     /// Create the data role and database if they do not exist yet.
-    pub fn ensure(
-        &self,
-        workspace: &Workspace,
-        compose_file: &Path,
-    ) -> Result<(), MigrationError> {
+    pub fn ensure(&self, workspace: &Workspace, compose_file: &Path) -> Result<(), MigrationError> {
         if workspace.db.mode != DbMode::MANAGED {
             return Ok(());
         }
@@ -50,7 +46,7 @@ impl MigrationRunner {
             None => {
                 return Err(MigrationError(
                     "cannot run migrations without a managed database target".to_string(),
-                ))
+                ));
             }
         };
         let privileges = if workspace.postgres_preload_timescaledb {
@@ -77,7 +73,10 @@ impl MigrationRunner {
             sql_literal(&target.user),
             sql_literal(&target.database)
         );
-        let stdin = format!("{}{}{}", role_module, reconcile_role_module, database_module);
+        let stdin = format!(
+            "{}{}{}",
+            role_module, reconcile_role_module, database_module
+        );
         self._run_with_retries(
             workspace,
             compose_file,
@@ -105,7 +104,7 @@ impl MigrationRunner {
             None => {
                 return Err(MigrationError(
                     "cannot run migrations without a managed database target".to_string(),
-                ))
+                ));
             }
         };
         let applied_names = self.applied(workspace, compose_file)?;
@@ -119,9 +118,8 @@ impl MigrationRunner {
             let body = format!(
                 "BEGIN;\n{}{}\nINSERT INTO public.schema_migrations(filename) VALUES ({});\nCOMMIT;\n",
                 BOOKKEEPING_DDL,
-                std::fs::read_to_string(migration).map_err(|e| {
-                    MigrationError(format!("cannot read migration file: {e}"))
-                })?,
+                std::fs::read_to_string(migration)
+                    .map_err(|e| { MigrationError(format!("cannot read migration file: {e}")) })?,
                 sql_literal(migration.file_name().and_then(|n| n.to_str()).unwrap_or(""))
             );
             self._run_with_retries(
@@ -135,7 +133,12 @@ impl MigrationRunner {
         }
         Ok(pending
             .iter()
-            .map(|m| m.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string())
+            .map(|m| {
+                m.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
             .collect())
     }
 
@@ -150,7 +153,7 @@ impl MigrationRunner {
             None => {
                 return Err(MigrationError(
                     "cannot list applied migrations without a managed database target".to_string(),
-                ))
+                ));
             }
         };
         self._run_with_retries(
@@ -177,7 +180,9 @@ impl MigrationRunner {
             } else {
                 String::new()
             };
-            return Err(MigrationError(format!("cannot list applied migrations: {detail}")));
+            return Err(MigrationError(format!(
+                "cannot list applied migrations: {detail}"
+            )));
         }
         Ok(result
             .stdout

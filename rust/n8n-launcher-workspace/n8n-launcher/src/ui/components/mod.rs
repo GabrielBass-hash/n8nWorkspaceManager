@@ -32,4 +32,4 @@ pub use pill::pill;
 pub use section::section;
 pub use section_header::section_header;
 pub use stat_tile::stat_tile;
-pub use toast::{toast, toast_style, ToastKind};
+pub use toast::{ToastKind, toast, toast_style};

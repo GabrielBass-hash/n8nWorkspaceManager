@@ -57,9 +57,7 @@ impl CloseSequence {
             return true;
         }
         if let Some(on_progress) = &self.hooks.on_progress {
-            on_progress(
-                "Fermeture : synchronisation des workflows puis arrêt de n8n…".to_string(),
-            );
+            on_progress("Fermeture : synchronisation des workflows puis arrêt de n8n…".to_string());
         }
         // Reconcile first so decisions are made on real state.
         let _ = self.manager.reconcile_all();
@@ -81,17 +79,18 @@ impl CloseSequence {
 
     fn _sync(&self, workspace: &Workspace, rest: &[Workspace]) -> bool {
         if let Some(on_progress) = &self.hooks.on_progress {
-            on_progress(format!("Fermeture : synchronisation de « {} »…", workspace.name));
+            on_progress(format!(
+                "Fermeture : synchronisation de « {} »…",
+                workspace.name
+            ));
         }
         match self._export(workspace) {
-            Ok(()) => {
-                match self.manager.sync_git(workspace, true) {
-                    Ok(()) => {}
-                    Err(_) => {
-                        return self._after_sync_failed(workspace, rest, "git sync failed".to_string());
-                    }
+            Ok(()) => match self.manager.sync_git(workspace, true) {
+                Ok(()) => {}
+                Err(_) => {
+                    return self._after_sync_failed(workspace, rest, "git sync failed".to_string());
                 }
-            }
+            },
             Err(_) => {
                 return self._after_sync_failed(workspace, rest, "export failed".to_string());
             }
@@ -110,7 +109,8 @@ impl CloseSequence {
         }
         let api_key = workspace.api_key.clone().unwrap();
         let base_url = format!("http://localhost:{}", workspace.port);
-        let client = crate::n8n::api::N8nApiClient::new(&base_url, &api_key, 30).map_err(|e| e.to_string())?;
+        let client = crate::n8n::api::N8nApiClient::new(&base_url, &api_key, 30)
+            .map_err(|e| e.to_string())?;
         let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
         let _ = std::fs::create_dir_all(&pipelines_dir);
         let _ = crate::n8n::workflows::export_all(
@@ -131,12 +131,7 @@ impl CloseSequence {
         }
     }
 
-    fn _after_sync_failed(
-        &self,
-        workspace: &Workspace,
-        rest: &[Workspace],
-        error: String,
-    ) -> bool {
+    fn _after_sync_failed(&self, workspace: &Workspace, rest: &[Workspace], error: String) -> bool {
         if let Some(on_sync_failed) = &self.hooks.on_sync_failed {
             match on_sync_failed(workspace.clone(), error) {
                 Some(true) => return self._sync(workspace, rest),
@@ -147,18 +142,16 @@ impl CloseSequence {
         false
     }
 
-    fn _after_stop_failed(
-        &self,
-        workspace: &Workspace,
-        rest: &[Workspace],
-        error: String,
-    ) -> bool {
+    fn _after_stop_failed(&self, workspace: &Workspace, rest: &[Workspace], error: String) -> bool {
         if let Some(on_stop_failed) = &self.hooks.on_stop_failed {
             match on_stop_failed(workspace.clone(), error) {
                 Some(true) => return self._stop(workspace, rest),
                 Some(false) => {
                     if let Some(on_progress) = &self.hooks.on_progress {
-                        on_progress(format!("Fermeture : arrêt de « {} » ignoré.", workspace.name));
+                        on_progress(format!(
+                            "Fermeture : arrêt de « {} » ignoré.",
+                            workspace.name
+                        ));
                     }
                     return self._next(rest);
                 }

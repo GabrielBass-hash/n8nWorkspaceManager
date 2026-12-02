@@ -194,17 +194,17 @@ pub fn write_selection(workflows_dir: &Path, selected: &HashSet<String>) {
 
 /// Retourne True quand le type de node n8n est un déclencheur (le type se termine par Trigger).
 fn _is_trigger_type(node_type: &str) -> bool {
-    node_type.rsplit('.').next().map_or(false, |s| s.ends_with("Trigger"))
+    node_type
+        .rsplit('.')
+        .next()
+        .map_or(false, |s| s.ends_with("Trigger"))
 }
 
 /// Retourne les noms d'affichage des credentials absents de *provided*.
 ///
 /// Les nodes avec des données épinglées sont exclus : un node épinglé tourne
 /// sur ses données épinglées et n'a pas besoin de ses credentials à l'exécution.
-pub fn missing_credentials(
-    export: &Value,
-    provided: &HashSet<String>,
-) -> Vec<String> {
+pub fn missing_credentials(export: &Value, provided: &HashSet<String>) -> Vec<String> {
     let pin_data = export.get("pinData").and_then(|v| v.as_object());
     let mut missing: HashSet<String> = HashSet::new();
     let nodes = export.get("nodes").and_then(|v| v.as_array());
@@ -266,7 +266,10 @@ fn default_start_trigger(export: &Value) -> Option<String> {
         if let Some(obj) = node.as_object() {
             if let Some(ntype) = obj.get("type").and_then(|v| v.as_str()) {
                 if MANUAL_TRIGGER_TYPES.contains(&ntype) {
-                    return obj.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    return obj
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
                 }
             }
         }
@@ -292,8 +295,16 @@ fn _credential_keys(credentials: &[Value]) -> HashSet<String> {
     let mut keys = HashSet::new();
     for item in credentials {
         if let Some(obj) = item.as_object() {
-            let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let ctype = obj.get("type").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let ctype = obj
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             if !name.is_empty() && !ctype.is_empty() {
                 keys.insert(format!("{ctype}/{name}"));
             }
@@ -311,10 +322,7 @@ fn _credential_keys(credentials: &[Value]) -> HashSet<String> {
 ///
 /// La raison est un texte français lisible par l'utilisateur expliquant le
 /// refus le cas échéant.
-pub fn workflow_eligibility(
-    export: &Value,
-    credentials: &[Value],
-) -> (bool, String) {
+pub fn workflow_eligibility(export: &Value, credentials: &[Value]) -> (bool, String) {
     let nodes: Vec<Value> = export
         .get("nodes")
         .and_then(|v| v.as_array())
@@ -342,7 +350,9 @@ pub fn workflow_eligibility(
         .collect();
 
     let runnable = MANUAL_TRIGGER_TYPES.iter().any(|t| node_types.contains(*t))
-        || SCHEDULE_TRIGGER_TYPES.iter().any(|t| node_types.contains(*t))
+        || SCHEDULE_TRIGGER_TYPES
+            .iter()
+            .any(|t| node_types.contains(*t))
         || default_start_trigger(export).is_some();
 
     if !runnable {
@@ -355,7 +365,10 @@ pub fn workflow_eligibility(
     let credential_keys = _credential_keys(credentials);
     let missing = missing_credentials(export, &credential_keys);
     if !missing.is_empty() {
-        return (false, format!("credentials manquantes : {}", missing.join(", ")));
+        return (
+            false,
+            format!("credentials manquantes : {}", missing.join(", ")),
+        );
     }
 
     (true, String::new())
@@ -373,21 +386,12 @@ fn _safe_image_tag(version: &str) -> String {
 
 /// Retourne chaque fichier généré sous la forme ``chemin relatif -> contenu``.
 pub fn render_harness(n8n_version: &str) -> Vec<(String, String)> {
-    let image = format!(
-        "docker.n8n.io/n8nio/n8n:{}",
-        _safe_image_tag(n8n_version)
-    );
+    let image = format!("docker.n8n.io/n8nio/n8n:{}", _safe_image_tag(n8n_version));
     vec![
         (WORKFLOW_FILE.to_string(), _workflow_content()),
         (VALIDATE_FILE.to_string(), _validate_content()),
-        (
-            RUNNER_FILE.to_string(),
-            _runner_content(&image),
-        ),
-        (
-            format!("{CI_DIR}/{SELECTION_FILE}"),
-            _empty_selection(),
-        ),
+        (RUNNER_FILE.to_string(), _runner_content(&image)),
+        (format!("{CI_DIR}/{SELECTION_FILE}"), _empty_selection()),
     ]
 }
 
@@ -404,7 +408,9 @@ fn _validate_content() -> String {
 }
 
 fn _runner_content(image: &str) -> String {
-    TEMPLATE_RUNNER.replace(_MARKER_TOKEN, GENERATED_MARKER).replace(_IMAGE_TOKEN, image)
+    TEMPLATE_RUNNER
+        .replace(_MARKER_TOKEN, GENERATED_MARKER)
+        .replace(_IMAGE_TOKEN, image)
 }
 
 #[cfg(test)]
@@ -421,7 +427,10 @@ mod tests {
             github_repo_path(Some("https://github.com/owner/repo")),
             Some("owner/repo".to_string())
         );
-        assert_eq!(github_repo_path(Some("https://gitlab.com/owner/repo.git")), None);
+        assert_eq!(
+            github_repo_path(Some("https://gitlab.com/owner/repo.git")),
+            None
+        );
         assert_eq!(github_repo_path(None), None);
         assert_eq!(github_repo_path(Some("")), None);
     }
@@ -518,7 +527,10 @@ mod tests {
         // Only the three template files contain the GENERATED_MARKER
         for (path, content) in &files {
             if path != &format!("{CI_DIR}/{SELECTION_FILE}") {
-                assert!(content.contains(GENERATED_MARKER), "missing marker in {path}");
+                assert!(
+                    content.contains(GENERATED_MARKER),
+                    "missing marker in {path}"
+                );
             }
         }
         // Runner should contain the pinned image

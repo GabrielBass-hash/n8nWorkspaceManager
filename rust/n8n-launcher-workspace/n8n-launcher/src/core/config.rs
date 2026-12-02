@@ -47,7 +47,10 @@ fn store_meta(config: &AppConfig) -> Vec<(String, String)> {
     vec![
         ("owner_email".to_string(), config.owner_email.clone()),
         ("owner_password".to_string(), config.owner_password.clone()),
-        ("work_dir".to_string(), config.work_dir.to_string_lossy().to_string()),
+        (
+            "work_dir".to_string(),
+            config.work_dir.to_string_lossy().to_string(),
+        ),
         (
             "github_token".to_string(),
             config.github_token.as_deref().unwrap_or("").to_string(),
@@ -161,16 +164,21 @@ impl ConfigStore {
     }
 
     fn read(&self, conn: &rusqlite::Connection) -> Result<AppConfig, ConfigError> {
-        let mut meta_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut meta_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         let mut stmt = conn.prepare("SELECT key, value FROM meta")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (k, v) = row?;
             meta_map.insert(k, v);
         }
 
         if !meta_map.contains_key("owner_email") {
-            return Err(ConfigError::Invalid("Configuration launcher vide ou incomplète".to_string()));
+            return Err(ConfigError::Invalid(
+                "Configuration launcher vide ou incomplète".to_string(),
+            ));
         }
 
         // Invariant « "" <=> None » sur github_token : une valeur stockée vide
@@ -185,9 +193,8 @@ impl ConfigStore {
             "workspaces": self.read_workspaces(conn)?,
         });
 
-        let config: AppConfig = serde_json::from_value(payload).map_err(|e| {
-            ConfigError::Invalid(format!("Invalid launcher configuration: {e}"))
-        })?;
+        let config: AppConfig = serde_json::from_value(payload)
+            .map_err(|e| ConfigError::Invalid(format!("Invalid launcher configuration: {e}")))?;
         Ok(config)
     }
 
@@ -197,9 +204,10 @@ impl ConfigStore {
         let mut workspaces = Vec::new();
         for row in rows {
             let data = row?;
-            workspaces.push(serde_json::from_str(&data).map_err(|e| {
-                ConfigError::Invalid(format!("Invalid workspace data: {e}"))
-            })?);
+            workspaces.push(
+                serde_json::from_str(&data)
+                    .map_err(|e| ConfigError::Invalid(format!("Invalid workspace data: {e}")))?,
+            );
         }
         Ok(workspaces)
     }
@@ -207,7 +215,9 @@ impl ConfigStore {
     fn write(&self, conn: &rusqlite::Connection, config: &AppConfig) -> Result<(), ConfigError> {
         let previous: std::collections::HashMap<String, String> = {
             let mut stmt = conn.prepare("SELECT id, data FROM workspaces")?;
-            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
             let mut map = std::collections::HashMap::new();
             for row in rows {
                 let (id, data) = row?;
@@ -219,7 +229,12 @@ impl ConfigStore {
         let current: std::collections::HashMap<String, String> = config
             .workspaces
             .iter()
-            .map(|ws| (ws.id.clone(), serde_json::to_string(&ws.to_value()).unwrap()))
+            .map(|ws| {
+                (
+                    ws.id.clone(),
+                    serde_json::to_string(&ws.to_value()).unwrap(),
+                )
+            })
             .collect();
 
         for (key, value) in store_meta(config) {
@@ -257,14 +272,20 @@ impl ConfigStore {
             .legacy_json
             .as_deref()
             .ok_or_else(|| ConfigError::NotFound)?;
-        let content = std::fs::read_to_string(legacy).map_err(|e| ConfigError::Invalid(e.to_string()))?;
-        let config: AppConfig = serde_json::from_str(&content).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let content =
+            std::fs::read_to_string(legacy).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let config: AppConfig =
+            serde_json::from_str(&content).map_err(|e| ConfigError::Invalid(e.to_string()))?;
         let mut conn = self.connect()?;
         let tx = conn.transaction()?;
         self.write(&tx, &config)?;
         tx.commit()?;
         restrict_db_files(&self.path)?;
-        tracing::info!("Migrated legacy config {} to SQLite database {}", legacy.display(), self.path.display());
+        tracing::info!(
+            "Migrated legacy config {} to SQLite database {}",
+            legacy.display(),
+            self.path.display()
+        );
         Ok(())
     }
 
@@ -272,7 +293,9 @@ impl ConfigStore {
     pub fn backup_unreadable(&self) -> Result<(), ConfigError> {
         let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
         let file_name = self.path.file_name().unwrap().to_string_lossy();
-        let backup = self.path.with_file_name(format!("{file_name}.corrupt-{timestamp}"));
+        let backup = self
+            .path
+            .with_file_name(format!("{file_name}.corrupt-{timestamp}"));
         std::fs::rename(&self.path, &backup).map_err(|e| {
             tracing::warn!("Configuration illisible : aucune sauvegarde créée ({e})");
             ConfigError::Io(e)
@@ -420,9 +443,7 @@ mod tests {
         config.github_token = Some("tok".to_string());
         store.save(&config).unwrap();
 
-        store
-            .mutate(|c| c.github_token = None)
-            .unwrap();
+        store.mutate(|c| c.github_token = None).unwrap();
         assert_eq!(store.load().unwrap().github_token, None);
     }
 
@@ -473,10 +494,12 @@ mod tests {
             DbConfig::new(DbMode::NONE),
         );
 
-        let result = store.mutate(|config| {
-            config.workspaces.push(workspace.clone());
-            workspace.id.clone()
-        }).unwrap();
+        let result = store
+            .mutate(|config| {
+                config.workspaces.push(workspace.clone());
+                workspace.id.clone()
+            })
+            .unwrap();
 
         assert_eq!(result, "ws-1");
 
@@ -550,12 +573,7 @@ mod tests {
         for path in db_sidecars(db) {
             if path.exists() {
                 let mode = path.metadata().unwrap().permissions().mode() & 0o777;
-                assert_eq!(
-                    mode,
-                    0o600,
-                    "{:?} n'est pas en 0600 (mode {mode:o})",
-                    path
-                );
+                assert_eq!(mode, 0o600, "{:?} n'est pas en 0600 (mode {mode:o})", path);
             }
         }
     }

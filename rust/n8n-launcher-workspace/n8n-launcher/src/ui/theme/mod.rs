@@ -54,7 +54,6 @@ pub const ON_ACCENT: Color = Color::WHITE;
 /// Re-exports des tokens purs.
 pub use tokens::{Breakpoint, FontSize, Modal, Radius, Spacing};
 
-
 /// Construit le thème applicatif à partir de notre palette.
 pub fn theme() -> Theme {
     Theme::custom(
@@ -90,9 +89,7 @@ pub fn accent_background() -> Background {
 
 /// Style de texte atténué (secondaire).
 pub fn muted_text(_theme: &Theme) -> iced::widget::text::Style {
-    iced::widget::text::Style {
-        color: Some(MUTED),
-    }
+    iced::widget::text::Style { color: Some(MUTED) }
 }
 
 /// Style de texte coloré.
@@ -239,7 +236,11 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     };
     button::Style {
         background: Some(background),
-        text_color: if matches!(status, button::Status::Disabled) { MUTED } else { TEXT },
+        text_color: if matches!(status, button::Status::Disabled) {
+            MUTED
+        } else {
+            TEXT
+        },
         border: iced::Border {
             color: BORDER,
             width: 1.0,

@@ -168,10 +168,19 @@ mod tests {
 
     #[test]
     fn test_db_mode_serialization() {
-        assert_eq!(serde_json::to_string(&DbMode::MANAGED).unwrap(), "\"managed\"");
+        assert_eq!(
+            serde_json::to_string(&DbMode::MANAGED).unwrap(),
+            "\"managed\""
+        );
         assert_eq!(serde_json::to_string(&DbMode::NONE).unwrap(), "\"none\"");
-        assert_eq!(serde_json::from_str::<DbMode>("\"managed\"").unwrap(), DbMode::MANAGED);
-        assert_eq!(serde_json::from_str::<DbMode>("\"none\"").unwrap(), DbMode::NONE);
+        assert_eq!(
+            serde_json::from_str::<DbMode>("\"managed\"").unwrap(),
+            DbMode::MANAGED
+        );
+        assert_eq!(
+            serde_json::from_str::<DbMode>("\"none\"").unwrap(),
+            DbMode::NONE
+        );
     }
 
     #[test]

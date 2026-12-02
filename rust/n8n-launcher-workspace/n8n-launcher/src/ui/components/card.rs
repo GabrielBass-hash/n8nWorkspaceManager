@@ -1,12 +1,14 @@
 //! Composant atomique : carte.
 
-use iced::widget::{container, Container};
+use iced::widget::{Container, container};
 use iced::{Element, Length, Theme};
 
 use crate::ui::theme::Spacing;
 
 /// Carte style « surface » avec bordure + ombre.
-pub fn card<'a, Message>(content: impl Into<Element<'a, Message>>) -> Container<'a, Message, Theme> {
+pub fn card<'a, Message>(
+    content: impl Into<Element<'a, Message>>,
+) -> Container<'a, Message, Theme> {
     container(content.into())
         .padding(Spacing::LG)
         .width(Length::Fill)
@@ -25,7 +27,9 @@ pub fn card_fixed<'a, Message>(
 }
 
 /// Panneau simple.
-pub fn panel<'a, Message>(content: impl Into<Element<'a, Message>>) -> Container<'a, Message, Theme> {
+pub fn panel<'a, Message>(
+    content: impl Into<Element<'a, Message>>,
+) -> Container<'a, Message, Theme> {
     container(content.into())
         .padding(Spacing::LG)
         .width(Length::Fill)

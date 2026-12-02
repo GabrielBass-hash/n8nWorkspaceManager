@@ -4,10 +4,10 @@
 //! `core::first_launch` ; cet écran ne possède que le dialogue et son cycle.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use iced::widget::{button, column, container, row, scrollable, text, Space};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Length, Task};
 
 use crate::core::config::ConfigStore;
@@ -87,9 +87,15 @@ pub fn update(state: &mut State, message: WizardMessage) -> Task<WizardMessage> 
             let dir = state.work_dir.clone();
             return Task::future(async move {
                 let result = tokio::task::spawn_blocking(move || {
-                    first_launch::run_first_launch(&store, &docker, &email, &password, Path::new(&dir))
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
+                    first_launch::run_first_launch(
+                        &store,
+                        &docker,
+                        &email,
+                        &password,
+                        Path::new(&dir),
+                    )
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
                 })
                 .await;
                 WizardMessage::Submitted(match result {
@@ -137,7 +143,9 @@ fn rule_line<'a>(label: &'a str, ok: bool) -> Element<'a, WizardMessage> {
     let color = if ok { theme::SUCCESS } else { theme::MUTED };
     row![
         components::icon::<WizardMessage>(icon, FontSize::SM - 1.0, color),
-        text(label).size(FontSize::SM - 1.0).style(theme::colored_text(color)),
+        text(label)
+            .size(FontSize::SM - 1.0)
+            .style(theme::colored_text(color)),
     ]
     .spacing(Spacing::XS)
     .align_y(iced::alignment::Vertical::Center)
@@ -150,7 +158,9 @@ pub fn view(state: &State) -> Element<'_, WizardMessage> {
         container(
             row![
                 components::icon::<WizardMessage>(Icon::Warning, FontSize::BASE, theme::DANGER),
-                text(err).size(FontSize::MD).style(theme::colored_text(theme::DANGER)),
+                text(err)
+                    .size(FontSize::MD)
+                    .style(theme::colored_text(theme::DANGER)),
             ]
             .spacing(Spacing::SM),
         )
@@ -169,7 +179,11 @@ pub fn view(state: &State) -> Element<'_, WizardMessage> {
     ]
     .spacing(Spacing::XS);
 
-    let finish_label = if state.busy { "Vérification…" } else { "Terminer la configuration" };
+    let finish_label = if state.busy {
+        "Vérification…"
+    } else {
+        "Terminer la configuration"
+    };
     let finish_enabled = !state.busy && state.form_valid;
 
     let card = container(
@@ -230,7 +244,11 @@ pub fn view(state: &State) -> Element<'_, WizardMessage> {
     .style(theme::modal_card);
 
     container(scrollable(
-        container(card).width(Length::Fill).height(Length::Fill).center_x(Length::Fill).center_y(Length::Fill),
+        container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
     ))
     .width(Length::Fill)
     .height(Length::Fill)
@@ -276,7 +294,8 @@ pub fn prompt(
 ) -> anyhow::Result<bool> {
     if !crate::app::display_available() {
         return Err(crate::app::GuiUnavailable(
-            "Aucun affichage disponible : lancez le launcher dans une session graphique.".to_string(),
+            "Aucun affichage disponible : lancez le launcher dans une session graphique."
+                .to_string(),
         )
         .into());
     }
@@ -305,7 +324,10 @@ pub fn prompt(
                 completed: wizard_completed.clone(),
                 window_id: None,
             };
-            (state, iced::window::latest().map(WizardMessage::WindowReady))
+            (
+                state,
+                iced::window::latest().map(WizardMessage::WindowReady),
+            )
         },
         update,
         view,
@@ -314,7 +336,8 @@ pub fn prompt(
     .theme(|_: &State| theme::theme())
     .window(window);
 
-    app.run().map_err(|e| anyhow::anyhow!("wizard failed: {e}"))?;
+    app.run()
+        .map_err(|e| anyhow::anyhow!("wizard failed: {e}"))?;
 
     Ok(completed.load(Ordering::SeqCst))
 }

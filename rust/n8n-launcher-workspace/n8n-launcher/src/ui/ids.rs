@@ -73,6 +73,9 @@ mod tests {
 
     #[test]
     fn test_wid_builds_static_id() {
-        assert_eq!(wid(SEARCH_WORKSPACES), iced::widget::Id::new(SEARCH_WORKSPACES));
+        assert_eq!(
+            wid(SEARCH_WORKSPACES),
+            iced::widget::Id::new(SEARCH_WORKSPACES)
+        );
     }
 }

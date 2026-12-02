@@ -4,8 +4,8 @@
 //! et du retrait. Le toast ne porte aucune logique métier ni I/O — c'est un pur
 //! présentationnel qui consomme les tokens du [`theme`](crate::ui::theme).
 
-use iced::widget::{container, text};
 use iced::widget::Column;
+use iced::widget::{container, text};
 use iced::{Alignment, Element, Length};
 
 use crate::ui::theme::{self, FontSize, Spacing};
@@ -107,7 +107,10 @@ fn progress_bar<'a, Message: Clone + 'static>(p: f32) -> Element<'a, Message> {
             .style(move |_theme| container::Style {
                 background: Some(iced::Background::Color(theme::SUCCESS)),
                 border: iced::Border {
-                    color: iced::Color { a: 0.0, ..theme::SUCCESS },
+                    color: iced::Color {
+                        a: 0.0,
+                        ..theme::SUCCESS
+                    },
                     width: 0.0,
                     radius: theme::Radius::SM.into(),
                 },
@@ -117,9 +120,15 @@ fn progress_bar<'a, Message: Clone + 'static>(p: f32) -> Element<'a, Message> {
     .width(Length::Fixed(120.0))
     .height(Length::Fixed(4.0))
     .style(move |_theme| container::Style {
-        background: Some(iced::Background::Color(iced::Color { a: 0.25, ..theme::SUCCESS })),
+        background: Some(iced::Background::Color(iced::Color {
+            a: 0.25,
+            ..theme::SUCCESS
+        })),
         border: iced::Border {
-            color: iced::Color { a: 0.0, ..theme::SUCCESS },
+            color: iced::Color {
+                a: 0.0,
+                ..theme::SUCCESS
+            },
             width: 0.0,
             radius: theme::Radius::SM.into(),
         },

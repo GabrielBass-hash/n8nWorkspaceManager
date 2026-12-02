@@ -8,12 +8,22 @@ use crate::ui::icons::Icon;
 use crate::ui::theme::{self, FontSize, Spacing};
 
 /// Badge compact icône + libellé, état actif/inactif.
-pub fn badge<'a, Message: Clone + 'static>(glyph: Icon, label: &'a str, enabled: bool) -> Element<'a, Message> {
-    let color = if enabled { theme::MUTED } else { theme::DISABLED };
+pub fn badge<'a, Message: Clone + 'static>(
+    glyph: Icon,
+    label: &'a str,
+    enabled: bool,
+) -> Element<'a, Message> {
+    let color = if enabled {
+        theme::MUTED
+    } else {
+        theme::DISABLED
+    };
     container(
         row![
             icon::<Message>(glyph, FontSize::SM - 1.0, color),
-            text(label).size(FontSize::XS).style(theme::colored_text(color)),
+            text(label)
+                .size(FontSize::XS)
+                .style(theme::colored_text(color)),
         ]
         .spacing(Spacing::XS + 1.0),
     )
@@ -24,7 +34,10 @@ pub fn badge<'a, Message: Clone + 'static>(glyph: Icon, label: &'a str, enabled:
 
 fn badge_style(_theme: &Theme) -> iced::widget::container::Style {
     iced::widget::container::Style {
-        background: Some(iced::Background::Color(iced::Color { a: 0.8, ..theme::SIDEBAR })),
+        background: Some(iced::Background::Color(iced::Color {
+            a: 0.8,
+            ..theme::SIDEBAR
+        })),
         border: iced::Border {
             color: theme::BORDER,
             width: 1.0,

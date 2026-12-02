@@ -1,7 +1,7 @@
 //! Composant atomique : champ de saisie.
 
-use iced::widget::text_input::{TextInput};
 use iced::Length;
+use iced::widget::text_input::TextInput;
 
 use crate::ui::theme::{self, FontSize, Spacing};
 

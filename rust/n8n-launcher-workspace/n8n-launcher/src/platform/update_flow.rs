@@ -179,7 +179,13 @@ impl UpdateController {
             }
         };
 
-        match updater::download_asset(&asset.url, &dest, None, Some(asset.size), Some(&progress_fn)) {
+        match updater::download_asset(
+            &asset.url,
+            &dest,
+            None,
+            Some(asset.size),
+            Some(&progress_fn),
+        ) {
             Ok(()) => {
                 let me = self.clone();
                 let d = dest.clone();
@@ -238,15 +244,19 @@ impl UpdateController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn test_launch_check_delay() {
         assert_eq!(LAUNCH_CHECK_DELAY_MS, 1500);
     }
 
-    fn make_controller() -> (UpdateController, Arc<AtomicBool>, Arc<std::sync::Mutex<Vec<String>>>) {
+    fn make_controller() -> (
+        UpdateController,
+        Arc<AtomicBool>,
+        Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
         let closed = Arc::new(AtomicBool::new(false));
         let statuses = Arc::new(std::sync::Mutex::new(Vec::new()));
         let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -259,7 +269,10 @@ mod tests {
             }),
             Box::new({
                 let ac = asked.clone();
-                move |t, b| { ac.lock().unwrap().push((t, b)); true }
+                move |t, b| {
+                    ac.lock().unwrap().push((t, b));
+                    true
+                }
             }),
             Box::new({
                 let ec = errors.clone();
@@ -276,7 +289,9 @@ mod tests {
             }),
             Box::new({
                 let fc = finished.clone();
-                move || { fc.fetch_add(1, Ordering::SeqCst); }
+                move || {
+                    fc.fetch_add(1, Ordering::SeqCst);
+                }
             }),
         );
         (ctrl, closed, statuses)

@@ -101,9 +101,18 @@ pub fn render_hook(cfg: &ServerConfig, workspace_id: Option<&str>) -> String {
 pub fn render_deploy_script() -> String {
     let mut content = TEMPLATE_DEPLOY.to_string();
     content = content.replace("__MARKER__", GENERATED_MARKER);
-    content = content.replace("__TERMINAL_STATUSES__", &status_set_literal(TERMINAL_EXECUTION_STATUSES));
-    content = content.replace("__PENDING_STATUSES__", &status_set_literal(PENDING_EXECUTION_STATUSES));
-    content = content.replace("__API_KEY_SCOPES__", &list_literal(REQUIRED_WORKFLOW_SCOPES));
+    content = content.replace(
+        "__TERMINAL_STATUSES__",
+        &status_set_literal(TERMINAL_EXECUTION_STATUSES),
+    );
+    content = content.replace(
+        "__PENDING_STATUSES__",
+        &status_set_literal(PENDING_EXECUTION_STATUSES),
+    );
+    content = content.replace(
+        "__API_KEY_SCOPES__",
+        &list_literal(REQUIRED_WORKFLOW_SCOPES),
+    );
     content
 }
 
@@ -130,7 +139,6 @@ pub fn build_secrets_document(
         "credentials": credentials,
     })
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -174,7 +182,10 @@ mod tests {
         let c = cfg();
         assert_eq!(bare_dir(&c, Some("ws-1")), "n8n-launcher/ws-1.git");
         assert_eq!(checkout_dir(&c, Some("ws-1")), "n8n-launcher/ws-1/workflow");
-        assert_eq!(marker_path(&c, Some("ws-1")), "n8n-launcher/ws-1/last-deploy.json");
+        assert_eq!(
+            marker_path(&c, Some("ws-1")),
+            "n8n-launcher/ws-1/last-deploy.json"
+        );
     }
 
     #[test]
