@@ -161,14 +161,13 @@ jobs:
           workspaces: rust/n8n-launcher-workspace
       - name: Build release binary
         run: cargo build --workspace --release
-      # The one failure a user sees as « the app does nothing » is a binary
-      # that cannot initialise its window. Prove the artifact can start before
-      # it is ever uploaded or released.
+      # The one failure a user sees as « the app does nothing » est un binaire
+      # incapable d'initialiser sa fenêtre. Prouver que l'artefact peut démarrer
+      # avant qu'il ne soit publié. Sur Linux headless, xvfb fournit un
+      # affichage virtuel à iced/winit (QT_QPA_PLATFORM ne concerne que Qt).
       - name: Smoke test the release binary (Linux)
         if: runner.os == 'Linux'
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: ./target/release/n8n-launcher --self-test
+        run: xvfb-run --server-args='-screen 0 1024x768x24' ./target/release/n8n-launcher --self-test
       - name: Smoke test the release binary (macOS)
         if: runner.os == 'macOS'
         run: ./target/release/n8n-launcher --self-test
