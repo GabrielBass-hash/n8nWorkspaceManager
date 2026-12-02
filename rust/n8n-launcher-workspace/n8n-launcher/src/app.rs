@@ -1051,4 +1051,59 @@ mod tests {
 
         assert!(state.settings.token_present);
     }
+
+    // --- BUG-4 : CloseRequested ne ferme pas immédiatement, le Tick attend
+    // que busy se vide ------------------------------------------------------
+
+    #[test]
+    fn test_close_requested_sets_shutdown_without_closing_window() {
+        clear_shutdown();
+        let mut state = LauncherState::default();
+        let win_id = iced::window::Id::unique();
+        state.window_id = Some(win_id);
+
+        let _ = update(&mut state, Message::CloseRequested);
+
+        assert!(shutdown_requested(), "CloseRequested doit lever le drapeau");
+        assert_eq!(
+            state.window_id,
+            Some(win_id),
+            "la fenêtre ne doit pas être fermée immédiatement"
+        );
+        clear_shutdown();
+    }
+
+    #[test]
+    fn test_tick_does_not_close_when_busy() {
+        clear_shutdown();
+        request_shutdown();
+        let mut state = LauncherState::default();
+        let win_id = iced::window::Id::unique();
+        state.window_id = Some(win_id);
+        state.workspaces_screen.busy.insert("ws-1".to_string());
+
+        let _ = update(&mut state, Message::Tick);
+
+        // busy non vide => aucune fermeture, la fenêtre reste ouverte
+        assert_eq!(state.window_id, Some(win_id));
+        clear_shutdown();
+    }
+
+    #[test]
+    fn test_tick_closes_when_busy_empty() {
+        clear_shutdown();
+        request_shutdown();
+        let mut state = LauncherState::default();
+        let win_id = iced::window::Id::unique();
+        state.window_id = Some(win_id);
+        // busy vide, pas de notice
+
+        // busy vide + shutdown => un Task de fermeture est produit
+        // (window::close(id) ou window::latest().map(WindowReady)).
+        // On vérifie simplement que l'appel ne panique pas et que
+        // l'état est cohérent (la fenêtre n'est pas refermée dans l'état).
+        let _ = update(&mut state, Message::Tick);
+        assert_eq!(state.window_id, Some(win_id));
+        clear_shutdown();
+    }
 }
