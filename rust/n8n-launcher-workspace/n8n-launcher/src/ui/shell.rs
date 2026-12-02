@@ -107,9 +107,10 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
             &state.workspaces_screen,
             &state.workspaces,
             pending_delete(state),
-        ) {
-            return iced::widget::stack![base, overlay].into();
-        }
+        )
+    {
+        return iced::widget::stack![base, overlay].into();
+    }
     base.into()
 }
 

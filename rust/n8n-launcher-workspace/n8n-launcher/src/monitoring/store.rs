@@ -360,11 +360,12 @@ fn _add_time_filters(
 /// Valide une limite optionnelle.
 fn _validate_limit(limit: Option<u32>) -> Result<(), StoreError> {
     if let Some(limit) = limit
-        && limit < 1 {
-            return Err(StoreError::String(
-                "limit must be greater than zero".to_string(),
-            ));
-        }
+        && limit < 1
+    {
+        return Err(StoreError::String(
+            "limit must be greater than zero".to_string(),
+        ));
+    }
     Ok(())
 }
 

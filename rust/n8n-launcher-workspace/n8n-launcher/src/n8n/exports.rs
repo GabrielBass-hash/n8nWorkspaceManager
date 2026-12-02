@@ -255,7 +255,10 @@ mod tests {
         let json = deep_workflow_json(100);
         let workflow: Value = serde_json::from_str(&json).unwrap();
         let payload = create_payload(&workflow);
-        assert_eq!(payload.get("name").and_then(|v| v.as_str()), Some("deep-workflow"));
+        assert_eq!(
+            payload.get("name").and_then(|v| v.as_str()),
+            Some("deep-workflow")
+        );
         assert!(payload.get("settings").is_some());
         assert!(payload.get("description").is_none());
     }

@@ -99,9 +99,10 @@ impl CloseSequence {
             }
         }
         if workspace.git_push_failed
-            && let Some(on_push_failed) = &self.hooks.on_push_failed {
-                on_push_failed(workspace.clone());
-            }
+            && let Some(on_push_failed) = &self.hooks.on_push_failed
+        {
+            on_push_failed(workspace.clone());
+        }
         self._stop(workspace, rest)
     }
 

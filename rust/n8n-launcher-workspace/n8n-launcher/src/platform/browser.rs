@@ -62,9 +62,10 @@ pub fn resolve_chromium_executable(system: &str) -> Option<String> {
                     {
                         use std::os::unix::fs::PermissionsExt;
                         if let Ok(meta) = candidate.metadata()
-                            && meta.permissions().mode() & 0o111 != 0 {
-                                return Some(candidate.to_string_lossy().to_string());
-                            }
+                            && meta.permissions().mode() & 0o111 != 0
+                        {
+                            return Some(candidate.to_string_lossy().to_string());
+                        }
                     }
                     #[cfg(not(unix))]
                     {

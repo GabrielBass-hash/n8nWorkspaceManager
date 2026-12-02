@@ -216,8 +216,7 @@ pub fn view<'a>(
             ));
         }
     } else {
-        let cards: Vec<WorkspaceCard<'a>> =
-            visible.iter().map(|ws| WorkspaceCard { ws }).collect();
+        let cards: Vec<WorkspaceCard<'a>> = visible.iter().map(|ws| WorkspaceCard { ws }).collect();
         page = page.push(grid(state, cards));
     }
 

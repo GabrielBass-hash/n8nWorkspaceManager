@@ -57,11 +57,12 @@ pub fn ssh_run_opts(
     };
 
     if let Some(input) = stdin
-        && let Some(mut s) = child.stdin.take() {
-            let _ = s.write_all(input.as_bytes());
-            let _ = s.flush();
-            drop(s);
-        }
+        && let Some(mut s) = child.stdin.take()
+    {
+        let _ = s.write_all(input.as_bytes());
+        let _ = s.flush();
+        drop(s);
+    }
 
     // Wait with timeout
     let start = std::time::Instant::now();

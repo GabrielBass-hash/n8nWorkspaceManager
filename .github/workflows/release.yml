@@ -46,8 +46,27 @@ jobs:
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
+  audit:
+    # Porte-bloquant de release : refuse de publier si cargo audit détecte une
+    # vulnérabilité connue dans le tree de dépendances. Le cron cargo-audit.yml
+    # couvre la surveillance hebdomadaire (non bloquant pour les PR).
     needs: version-check
+    if: needs.version-check.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/n8n-launcher-workspace
+      - name: Run cargo audit (release gate)
+        run: cargo audit
+
+  build:
+    needs: [version-check, audit]
     if: needs.version-check.outputs.should_release == 'true'
     strategy:
       fail-fast: false

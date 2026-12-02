@@ -235,12 +235,13 @@ pub fn download_asset(
     }
     drop(handle);
     if let Some(expected) = expected_size
-        && received != expected {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(UpdateError(format!(
-                "update download is incomplete: {received}/{expected} bytes"
-            )));
-        }
+        && received != expected
+    {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(UpdateError(format!(
+            "update download is incomplete: {received}/{expected} bytes"
+        )));
+    }
     std::fs::rename(&temporary, dest)
         .map_err(|e| UpdateError(format!("update download failed: {e}")))?;
     Ok(())

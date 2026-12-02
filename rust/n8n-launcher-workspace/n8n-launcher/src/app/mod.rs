@@ -27,9 +27,7 @@ pub mod settings;
 pub mod tasks;
 
 use self::settings::update_settings;
-use self::tasks::{
-    journal_task, rename_workspace, submit_create, workspace_op,
-};
+use self::tasks::{journal_task, rename_workspace, submit_create, workspace_op};
 
 // Ré-export des éléments de cycle de vie utilisés par main.rs et par update().
 pub use self::lifecycle::{
@@ -209,9 +207,10 @@ impl LauncherState {
         self.settings.token_present = token_present;
         // Email propriétaire lu une fois, jamais dans `view`.
         if let Some(store) = &self.store
-            && let Ok(config) = store.load() {
-                self.settings.owner_email = config.owner_email;
-            }
+            && let Ok(config) = store.load()
+        {
+            self.settings.owner_email = config.owner_email;
+        }
     }
 
     fn notify(&mut self, text: String, error: bool) {
@@ -413,20 +412,21 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                 // le second clic ne puisse le consommer).
                 if let Some((_, last_card_time)) = &state.last_card_click
                     && Instant::now().duration_since(*last_card_time) <= Duration::from_millis(300)
-                    {
-                        return iced::Task::none();
-                    }
+                {
+                    return iced::Task::none();
+                }
                 let now = Instant::now();
                 if let Some(last) = state.last_click
-                    && now.duration_since(last) <= Duration::from_millis(300) {
-                        state.last_click = None;
-                        // Pré-remplit le sample name avant de créer.
-                        screens::workspaces::update(
-                            &mut state.workspaces_screen,
-                            &WorkspaceMessage::CreateSample,
-                        );
-                        return submit_create(state);
-                    }
+                    && now.duration_since(last) <= Duration::from_millis(300)
+                {
+                    state.last_click = None;
+                    // Pré-remplit le sample name avant de créer.
+                    screens::workspaces::update(
+                        &mut state.workspaces_screen,
+                        &WorkspaceMessage::CreateSample,
+                    );
+                    return submit_create(state);
+                }
                 state.last_click = Some(now);
             }
         }
@@ -466,20 +466,21 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             // Après une ouverture réussie, lancer n8n en mode app
             // (sans barre d'adresse ni barre de recherche). Si Chromium est
             // indisponible, on ouvre dans le navigateur par défaut en fallback.
-            if verb == "Ouverture" && result.is_ok()
-                && let Some(ws) = state.workspaces.iter().find(|w| w.id == id) {
-                    let url = format!("http://localhost:{}", ws.port);
-                    let opened_app = browser::open_app_mode(&url, &id)
-                        .map(|child| {
-                            state.browser_children.insert(id.clone(), child);
-                            true
-                        })
-                        .unwrap_or(false);
-                    if !opened_app
-                        && let Err(err) = browser::open_url(&url) {
-                            state.notify(format!("Ouverture de n8n impossible : {err}"), true);
-                        }
+            if verb == "Ouverture"
+                && result.is_ok()
+                && let Some(ws) = state.workspaces.iter().find(|w| w.id == id)
+            {
+                let url = format!("http://localhost:{}", ws.port);
+                let opened_app = browser::open_app_mode(&url, &id)
+                    .map(|child| {
+                        state.browser_children.insert(id.clone(), child);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !opened_app && let Err(err) = browser::open_url(&url) {
+                    state.notify(format!("Ouverture de n8n impossible : {err}"), true);
                 }
+            }
 
             match result {
                 Ok(()) => {
@@ -567,21 +568,24 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
         WorkspaceMessage::UndoWorkspaceOp => {
             // Annuler la dernière opération réversible (ex. redémarrer après un arrêt).
             if let Some((action, id, _)) = state.workspaces_screen.last_reversible_op.take()
-                && action == WorkspaceAction::Stop {
-                    state.workspaces_screen.busy.insert(id.clone());
-                    return open_workspace(state, id);
-                }
+                && action == WorkspaceAction::Stop
+            {
+                state.workspaces_screen.busy.insert(id.clone());
+                return open_workspace(state, id);
+            }
             return iced::Task::none();
         }
         WorkspaceMessage::CardClicked(id) => {
             // Double-clic sur une carte : lancer le workspace.
             let now = Instant::now();
             if let Some((last_id, last_time)) = &state.last_card_click
-                && last_id == &id && now.duration_since(*last_time) <= Duration::from_millis(300) {
-                    state.last_card_click = None;
-                    state.last_click = None; // évite un faux double-clic espace vide
-                    return open_workspace(state, id);
-                }
+                && last_id == &id
+                && now.duration_since(*last_time) <= Duration::from_millis(300)
+            {
+                state.last_card_click = None;
+                state.last_click = None; // évite un faux double-clic espace vide
+                return open_workspace(state, id);
+            }
             state.last_card_click = Some((id.clone(), now));
             state.last_click = None; // un clic sur une carte n'est pas un clic espace vide
         }
@@ -649,8 +653,8 @@ pub fn status_line(state: &LauncherState) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::tasks::{directory_name, unique_dir};
+    use super::*;
     use crate::core::models::AppConfig;
 
     #[test]
@@ -698,7 +702,10 @@ mod tests {
     #[test]
     fn test_view_builds_for_every_screen() {
         for screen in [Screen::Workspaces, Screen::Journal, Screen::Settings] {
-            let state = LauncherState { screen, ..Default::default() };
+            let state = LauncherState {
+                screen,
+                ..Default::default()
+            };
             let _ = view(&state);
         }
     }

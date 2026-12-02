@@ -99,21 +99,22 @@ pub fn collect_workflows(workflows_dir: &Path) -> Vec<String> {
 
     let pipelines_dir = workflows_dir.join("n8nPipelines");
     if pipelines_dir.is_dir()
-        && let Ok(entries) = std::fs::read_dir(&pipelines_dir) {
-            let mut paths: Vec<_> = entries
-                .filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "json"))
-                .collect();
-            paths.sort();
-            for path in paths {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    let rel = format!("n8nPipelines/{name}");
-                    found_paths.push(rel.clone());
-                    seen_basename.insert(name.to_string());
-                }
+        && let Ok(entries) = std::fs::read_dir(&pipelines_dir)
+    {
+        let mut paths: Vec<_> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                let rel = format!("n8nPipelines/{name}");
+                found_paths.push(rel.clone());
+                seen_basename.insert(name.to_string());
             }
         }
+    }
 
     if let Ok(entries) = std::fs::read_dir(workflows_dir) {
         let mut paths: Vec<_> = entries
@@ -214,9 +215,10 @@ pub fn missing_credentials(export: &Value, provided: &HashSet<String>) -> Vec<St
             }
             let node_name = node.get("name").and_then(|v| v.as_str()).unwrap_or("");
             if let Some(pd) = pin_data
-                && pd.contains_key(node_name) {
-                    continue;
-                }
+                && pd.contains_key(node_name)
+            {
+                continue;
+            }
             let credentials = node.get("credentials").and_then(|v| v.as_object());
             if let Some(creds) = credentials {
                 for (_key, credential) in creds {
@@ -263,21 +265,23 @@ fn default_start_trigger(export: &Value) -> Option<String> {
     for node in nodes {
         if let Some(obj) = node.as_object()
             && let Some(ntype) = obj.get("type").and_then(|v| v.as_str())
-                && MANUAL_TRIGGER_TYPES.contains(&ntype) {
-                    return obj
-                        .get("name")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
-                }
+            && MANUAL_TRIGGER_TYPES.contains(&ntype)
+        {
+            return obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+        }
     }
     for node in nodes {
         if let Some(obj) = node.as_object()
             && let Some(ntype) = obj.get("type").and_then(|v| v.as_str())
-                && _is_trigger_type(ntype)
-                    && let Some(name) = obj.get("name").and_then(|v| v.as_str())
-                        && pin_data.is_some_and(|pd| pd.contains_key(name)) {
-                            return Some(name.to_string());
-                        }
+            && _is_trigger_type(ntype)
+            && let Some(name) = obj.get("name").and_then(|v| v.as_str())
+            && pin_data.is_some_and(|pd| pd.contains_key(name))
+        {
+            return Some(name.to_string());
+        }
     }
     None
 }
@@ -404,7 +408,6 @@ fn _runner_content(image: &str) -> String {
         .replace(_MARKER_TOKEN, GENERATED_MARKER)
         .replace(_IMAGE_TOKEN, image)
 }
-
 
 const TEMPLATE_WORKFLOW: &str = r#"# __MARKER__
 # GitHub Actions CI pour ce workspace n8n : exécute les pipelines sélectionnées

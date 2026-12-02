@@ -93,10 +93,120 @@ pub fn git_is_repo(path: &Path) -> bool {
     run_git_no_check(&["rev-parse", "--git-dir"], path, 30).is_ok()
 }
 
+/// Résultat parsé de `git status --porcelain=v2 --branch`.
+#[derive(Debug, Clone, Default)]
+pub struct GitStatus {
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: i32,
+    pub behind: i32,
+    pub dirty: bool,
+    pub untracked: usize,
+    pub changed: Vec<String>,
+    pub staged: Vec<String>,
+}
+
+/// Retourne l'état du dépôt à *path*, parsé depuis
+/// `git status --porcelain=v2 --branch`.
+///
+/// Retourne une valeur par défaut quand le chemin n'est pas un dépôt git ou
+/// que la commande échoue (aucune erreur n'est propagée : c'est une sonde
+/// d'affichage).
+pub fn git_status(path: &Path) -> GitStatus {
+    let output = match run_git_no_check(&["status", "--porcelain=v2", "--branch"], path, 30) {
+        Ok(o) => o,
+        Err(_) => return GitStatus::default(),
+    };
+    parse_git_status(&output)
+}
+
+fn parse_git_status(output: &str) -> GitStatus {
+    let mut status = GitStatus::default();
+    for line in output.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("## ") {
+            parse_branch_header(rest, &mut status);
+        } else if let Some(rest) = line.strip_prefix("1 ") {
+            // Entrée ordinaire : <xy> <sub> <path>
+            let mut parts = rest.splitn(3, char::is_whitespace);
+            let xy = parts.next().unwrap_or("");
+            let path = parts.nth(1).unwrap_or("").trim_matches('"');
+            if !path.is_empty() {
+                status.changed.push(path.to_string());
+                let staged = xy.chars().next().is_some_and(|c| c != ' ' && c != '.');
+                let worktree = xy.chars().nth(1).is_some_and(|c| c != ' ' && c != '.');
+                if staged {
+                    status.staged.push(path.to_string());
+                }
+                if staged || worktree {
+                    status.dirty = true;
+                }
+            }
+        } else if let Some(path) = line.strip_prefix("? ") {
+            status.untracked += 1;
+            status.dirty = true;
+            status.changed.push(path.trim_matches('"').to_string());
+        } else if line.starts_with("u ") {
+            // Fusion non résolue : le working tree est sale.
+            status.dirty = true;
+        } else if line.starts_with("! ") {
+            // Ignoré : pas considéré comme une modification.
+        }
+    }
+    status
+}
+
+fn parse_branch_header(rest: &str, status: &mut GitStatus) {
+    // Format : <branche>[...<amont>] [ahead N] [behind M]
+    // Tête détachée : "HEAD (no branch)".
+    let head = rest.split_whitespace().next().unwrap_or("");
+    if head == "HEAD" || head.contains("(no branch)") {
+        status.branch = None;
+        return;
+    }
+    let (branche, reste) = rest.split_once("...").unwrap_or((rest, ""));
+    let branche = branche.trim();
+    if !branche.is_empty() {
+        status.branch = Some(branche.to_string());
+    }
+    let amont = reste.split_whitespace().next().unwrap_or("");
+    if !amont.is_empty() {
+        status.upstream = Some(amont.to_string());
+    }
+    if let Some(num) = rest
+        .split("[ahead ")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        && let Ok(n) = num.trim().parse::<i32>()
+    {
+        status.ahead = n;
+    }
+    if let Some(num) = rest
+        .split("[behind ")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        && let Ok(n) = num.trim().parse::<i32>()
+    {
+        status.behind = n;
+    }
+}
+
 /// Probe a repository's display-relevant state.
+///
+/// S'appuie sur `git_status` pour remonter la branche, l'avance/délai par
+/// rapport à l'amont et le caractère sale du working tree.
 pub fn git_probe_status(path: &Path) -> GitProbeStatus {
-    let _ = path;
-    GitProbeStatus::default()
+    let status = git_status(path);
+    GitProbeStatus {
+        is_repo: git_is_repo(path),
+        dirty: status.dirty,
+        upstream: status.upstream,
+        ahead: status.ahead,
+        remote_url: git_remote_url(path, None),
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -193,7 +303,11 @@ pub fn git_commit(path: &Path, message: &str) -> bool {
 }
 
 /// Push the current branch to its upstream remote.
-pub fn git_push(path: &Path) {
+///
+/// Quand *token* est fourni et que le remote est HTTPS, le jeton est inséré
+/// dans une URL jetable pour ce push seulement : il n'est jamais écrit dans
+/// la configuration git (le `remote_url` stocké reste propre).
+pub fn git_push(path: &Path, token: Option<&str>) {
     if !git_has_remote(path) {
         return;
     }
@@ -201,7 +315,15 @@ pub fn git_push(path: &Path) {
         Some(b) => b,
         None => return,
     };
-    let _ = run_git(&["push", "-u", "origin", &branch], path, true, 30);
+    let remote = match git_remote_url(path, None) {
+        Some(url) => url,
+        None => return,
+    };
+    let target = token
+        .filter(|_| remote.starts_with("https://"))
+        .and_then(|t| tokenize_remote_url(&remote, t).ok())
+        .unwrap_or(remote);
+    let _ = run_git(&["push", &target, &branch], path, true, 30);
 }
 
 /// Return True if the repo has commits not yet pushed to any remote.
@@ -220,9 +342,10 @@ pub fn git_has_unpushed_commits(path: &Path) -> bool {
 pub fn git_ssh_env(key_path: &str, port: Option<u16>) -> std::collections::HashMap<String, String> {
     let mut command = "ssh -o IdentitiesOnly=yes".to_string();
     if let Some(p) = port
-        && p != 22 {
-            command.push_str(&format!(" -p {p}"));
-        }
+        && p != 22
+    {
+        command.push_str(&format!(" -p {p}"));
+    }
     command.push_str(&format!(
         " -i {key_path} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
     ));
@@ -294,7 +417,10 @@ pub fn tokenize_remote_url(remote_url: &str, token: &str) -> Result<String, GitE
 }
 
 /// Pull changes from the upstream remote, autostashing local edits.
-pub fn git_pull(path: &Path) -> Result<(), GitError> {
+///
+/// Quand *token* est fourni et que le remote est HTTPS, le jeton est inséré
+/// dans une URL jetable pour ce pull seulement.
+pub fn git_pull(path: &Path, token: Option<&str>) -> Result<(), GitError> {
     if !git_has_remote(path) {
         return Ok(());
     }
@@ -302,8 +428,17 @@ pub fn git_pull(path: &Path) -> Result<(), GitError> {
         Some(b) => b,
         None => return Ok(()),
     };
+    let remote = git_remote_url(path, None);
+    let target: String = token
+        .filter(|_| remote.as_deref().is_some_and(|u| u.starts_with("https://")))
+        .and_then(|t| {
+            remote
+                .as_deref()
+                .and_then(|u| tokenize_remote_url(u, t).ok())
+        })
+        .unwrap_or_else(|| remote.unwrap_or_else(|| "origin".to_string()));
     let result = run_git_no_check(
-        &["pull", "--rebase", "--autostash", "origin", &branch],
+        &["pull", "--rebase", "--autostash", &target, &branch],
         path,
         30,
     );
@@ -318,7 +453,7 @@ pub fn git_pull(path: &Path) -> Result<(), GitError> {
                         "--rebase",
                         "--autostash",
                         "--allow-unrelated-histories",
-                        "origin",
+                        &target,
                         &branch,
                     ],
                     path,
@@ -360,7 +495,7 @@ pub fn ensure_workspace_branch(path: &Path, branch: &str) -> Option<String> {
     // Create new branch
     let _ = run_git(&["checkout", "-b", branch], path, true, 30);
     if git_has_remote(path) {
-        git_push(path);
+        git_push(path, None);
     }
     Some(branch.to_string())
 }

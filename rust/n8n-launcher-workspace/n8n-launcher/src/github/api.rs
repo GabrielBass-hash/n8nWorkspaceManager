@@ -19,7 +19,8 @@ impl From<reqwest::Error> for GitHubError {
 
 /// Réduit un chemin ``.github/workflows/x.yml`` à son nom de fichier bare.
 pub fn workflow_name(workflow_file: &str) -> String {
-    workflow_file.rsplit('/')
+    workflow_file
+        .rsplit('/')
         .next()
         .unwrap_or(workflow_file)
         .to_string()
@@ -335,9 +336,10 @@ pub fn dispatch_workflow(
     let workflow_id = urlencoding::encode(&workflow_name(workflow_file)).to_string();
     let mut payload = serde_json::json!({"ref": ref_});
     if let Some(inputs) = inputs
-        && let Some(obj) = payload.as_object_mut() {
-            obj.insert("inputs".to_string(), inputs.clone());
-        }
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("inputs".to_string(), inputs.clone());
+    }
     let _: Value = client.request_json(
         "POST",
         &format!(

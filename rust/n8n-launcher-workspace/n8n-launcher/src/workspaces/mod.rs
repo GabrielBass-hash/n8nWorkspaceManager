@@ -7,3 +7,4 @@ pub mod dialogs;
 pub mod errors;
 pub mod manager;
 pub mod status;
+pub mod status_data;

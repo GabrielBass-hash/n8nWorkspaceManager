@@ -17,7 +17,6 @@ pub enum DbMode {
     NONE,
 }
 
-
 /// Lifecycle states the launcher can persist or display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,7 +29,6 @@ pub enum WorkspaceState {
     STOPPING,
     ERROR,
 }
-
 
 pub const DEFAULT_POSTGRES_IMAGE: &str = "postgres:16";
 

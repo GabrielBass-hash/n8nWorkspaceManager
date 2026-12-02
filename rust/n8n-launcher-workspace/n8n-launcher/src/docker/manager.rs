@@ -29,9 +29,10 @@ pub fn parse_compose_status(raw: &str) -> HashMap<String, String> {
             && let (Some(service), Some(state)) = (
                 row.get("Service").and_then(|v| v.as_str()),
                 row.get("State").and_then(|v| v.as_str()),
-            ) {
-                services.insert(service.to_string(), state.to_string());
-            }
+            )
+        {
+            services.insert(service.to_string(), state.to_string());
+        }
     }
     services
 }
@@ -50,12 +51,13 @@ pub fn parse_container_labels(raw: &serde_json::Value) -> HashMap<String, String
         }
         if text.starts_with('{')
             && let Ok(decoded) = serde_json::from_str::<serde_json::Value>(text)
-                && let Some(obj) = decoded.as_object() {
-                    return obj
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.to_string().trim_matches('"').to_string()))
-                        .collect();
-                }
+            && let Some(obj) = decoded.as_object()
+        {
+            return obj
+                .iter()
+                .map(|(k, v)| (k.clone(), v.to_string().trim_matches('"').to_string()))
+                .collect();
+        }
         let mut labels = HashMap::new();
         for pair in text.split(',') {
             if let Some((key, value)) = pair.split_once('=') {

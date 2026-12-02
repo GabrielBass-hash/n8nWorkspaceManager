@@ -1,0 +1,28 @@
+name: cargo-audit
+
+# Analyse des vulnérabilités connues dans le tree de dépendances (cargo-audit).
+#
+# - Exécution hebdomadaire (cron) : surveille en continu, sans bloquer les PR
+#   (un cron ne se déclenche pas sur une pull request).
+# - Échec bloquant pour la release uniquement : le workflow release.yml invoque
+#   aussi cargo audit et refuse de publier si une vulnérabilité est détectée.
+
+on:
+  schedule:
+    - cron: "0 2 * * 1" # tous les lundis à 02:00 UTC
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/n8n-launcher-workspace
+      - name: Run cargo audit (vulnérabilités connues)
+        run: cargo audit

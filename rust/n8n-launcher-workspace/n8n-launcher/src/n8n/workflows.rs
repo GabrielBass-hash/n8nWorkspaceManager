@@ -222,26 +222,27 @@ pub fn export_all(
     // clean mirror
     if let Some(mirror_dir) = mirror
         && let Some(live) = &live_mirror
-            && let Ok(entries) = fs::read_dir(mirror_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if !path.is_file() {
-                        continue;
-                    }
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if live.contains(&name) {
-                        continue;
-                    }
-                    if !EXPORT_NAME_RE.is_match(&name) {
-                        continue;
-                    }
-                    let _ = fs::remove_file(&path);
-                }
+        && let Ok(entries) = fs::read_dir(mirror_dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
             }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            if live.contains(&name) {
+                continue;
+            }
+            if !EXPORT_NAME_RE.is_match(&name) {
+                continue;
+            }
+            let _ = fs::remove_file(&path);
+        }
+    }
     Ok(SyncReport {
         pulled,
         pushed: 0,

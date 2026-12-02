@@ -64,7 +64,8 @@ impl N8nApiClient {
         let payload: Value = self._request("GET", "/workflows", None, None, false)?;
         Ok(payload
             .get("data")
-            .and_then(|v| v.as_array()).cloned()
+            .and_then(|v| v.as_array())
+            .cloned()
             .unwrap_or_default())
     }
 
@@ -128,7 +129,8 @@ impl N8nApiClient {
         let payload: Value = self._request("GET", "/credentials", None, None, true)?;
         Ok(payload
             .get("data")
-            .and_then(|v| v.as_array()).cloned()
+            .and_then(|v| v.as_array())
+            .cloned()
             .unwrap_or_default())
     }
 

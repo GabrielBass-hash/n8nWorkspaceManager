@@ -86,6 +86,24 @@ jobs:
       - name: Lint with clippy (warnings are errors)
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings
 
+  deny:
+    # Analyse des licences des dépendances (cargo-deny). Politique :
+    # MIT/Apache ou permisifs larges ; le copyleft fort fait échouer le job.
+    # Job séparé des jobs fmt/clippy (voir deny.toml à la racine du workspace).
+    needs: hygiene
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/n8n-launcher-workspace
+      - name: Run cargo-deny license check
+        uses: EmbarkStudios/cargo-deny-action@v1
+
   test:
     needs: hygiene
     # The default build has the iced shell enabled, so `--all-features` tests

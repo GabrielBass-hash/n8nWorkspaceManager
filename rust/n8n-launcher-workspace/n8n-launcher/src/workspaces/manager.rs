@@ -356,9 +356,10 @@ impl WorkspaceManager {
         let res = self.store.mutate(|config: &mut AppConfig| {
             for w in config.workspaces.iter_mut() {
                 if let Some(live) = updates_clone.get(&w.id)
-                    && *live != w.state {
-                        w.state = *live;
-                    }
+                    && *live != w.state
+                {
+                    w.state = *live;
+                }
             }
         });
         if res.is_err() {
@@ -515,9 +516,10 @@ impl WorkspaceManager {
                         w.name = v.clone();
                     }
                     if let Some(v) = changes.get("port")
-                        && let Ok(p) = v.parse::<u16>() {
-                            w.port = p;
-                        }
+                        && let Ok(p) = v.parse::<u16>()
+                    {
+                        w.port = p;
+                    }
                     found = Some(w.clone());
                 }
             })
@@ -689,8 +691,8 @@ impl WorkspaceManager {
         crate::git::manager::git_add(dir, &["."]);
         let committed = crate::git::manager::git_commit(dir, message);
         if push && committed {
-            // best effort push
-            crate::git::manager::git_push(dir);
+            // best effort push (pas de token disponible ici)
+            crate::git::manager::git_push(dir, None);
         }
         Ok(committed)
     }
@@ -1033,17 +1035,18 @@ impl WorkspaceManager {
 
         // export workflows (best effort)
         if workspace.state == WorkspaceState::RUNNING
-            && let Some(key) = &workspace.api_key {
-                let base_url = format!("http://localhost:{}", workspace.port);
-                if let Ok(client) = crate::n8n::api::N8nApiClient::new(&base_url, key, 30) {
-                    let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
-                    let _ = crate::n8n::workflows::export_all(
-                        &client,
-                        &pipelines_dir,
-                        Some(&workspace.workflows_dir),
-                    );
-                }
+            && let Some(key) = &workspace.api_key
+        {
+            let base_url = format!("http://localhost:{}", workspace.port);
+            if let Ok(client) = crate::n8n::api::N8nApiClient::new(&base_url, key, 30) {
+                let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
+                let _ = crate::n8n::workflows::export_all(
+                    &client,
+                    &pipelines_dir,
+                    Some(&workspace.workflows_dir),
+                );
             }
+        }
 
         // write remote compose
         let remote_compose = crate::docker::compose::render_remote_compose(workspace);
@@ -1284,19 +1287,19 @@ impl WorkspaceManager {
     pub fn _ensure_managed_db_parameters(&self, workspace_id: &str) {
         let _ = self.store.mutate(|config: &mut AppConfig| {
             if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == workspace_id)
-                && w.db.mode == DbMode::MANAGED {
-                    if w.db.database_name.is_none() {
-                        w.db.database_name =
-                            Some(crate::core::models::WORKSPACE_DATA_DB_NAME.to_string());
-                    }
-                    if w.db.username.is_none() {
-                        w.db.username =
-                            Some(crate::core::models::WORKSPACE_DATA_DB_USER.to_string());
-                    }
-                    if w.db.password.is_none() {
-                        w.db.password = Some(random_hex(16));
-                    }
+                && w.db.mode == DbMode::MANAGED
+            {
+                if w.db.database_name.is_none() {
+                    w.db.database_name =
+                        Some(crate::core::models::WORKSPACE_DATA_DB_NAME.to_string());
                 }
+                if w.db.username.is_none() {
+                    w.db.username = Some(crate::core::models::WORKSPACE_DATA_DB_USER.to_string());
+                }
+                if w.db.password.is_none() {
+                    w.db.password = Some(random_hex(16));
+                }
+            }
         });
     }
 
@@ -1304,7 +1307,7 @@ impl WorkspaceManager {
         let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
         if workspace.git.enabled && crate::git::manager::git_is_repo(&workspace.workflows_dir) {
             let _ = crate::git::manager::ensure_workspace_branch(&workspace.workflows_dir, "dev");
-            let _ = crate::git::manager::git_pull(&workspace.workflows_dir);
+            let _ = crate::git::manager::git_pull(&workspace.workflows_dir, None);
         }
         if !pipelines_dir.is_dir() {
             return;

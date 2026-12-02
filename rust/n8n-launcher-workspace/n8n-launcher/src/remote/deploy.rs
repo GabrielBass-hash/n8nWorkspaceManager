@@ -40,9 +40,10 @@ pub fn resolve_base(cfg: &ServerConfig, workspace_id: Option<&str>) -> String {
         return base;
     }
     if let Some(id) = workspace_id
-        && !id.is_empty() {
-            return format!("n8n-launcher/{}", id);
-        }
+        && !id.is_empty()
+    {
+        return format!("n8n-launcher/{}", id);
+    }
     String::new()
 }
 
