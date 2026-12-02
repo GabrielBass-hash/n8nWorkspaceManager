@@ -2,6 +2,7 @@
 //! Port de `src/n8n_launcher/github/api.py`.
 
 use crate::github::GitHubError;
+use crate::n8n::exports::{JSON_RECURSION_LIMIT, parse_json_limited};
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use serde_json::Value;
@@ -107,7 +108,11 @@ impl GitHubClient {
             });
         }
 
-        response.json::<Value>().map_err(|e| GitHubError {
+        let text = response.text().map_err(|e| GitHubError {
+            status_code: Some(status.as_u16()),
+            message: format!("impossible de lire le corps de la réponse GitHub : {e}"),
+        })?;
+        parse_json_limited(&text, JSON_RECURSION_LIMIT).map_err(|e| GitHubError {
             status_code: Some(status.as_u16()),
             message: format!("GitHub a renvoyé un JSON illisible : {e}"),
         })

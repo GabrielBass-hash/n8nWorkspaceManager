@@ -100,7 +100,7 @@ pub fn parse_export_id(filename: &str) -> Option<String> {
 /// JSON utilisable.
 fn _read_body(path: &Path) -> Option<Value> {
     let data = std::fs::read_to_string(path).ok()?;
-    let data: Value = serde_json::from_str(&data).ok()?;
+    let data: Value = parse_json_limited(&data, JSON_RECURSION_LIMIT).ok()?;
     if data.is_object() { Some(data) } else { None }
 }
 
@@ -116,6 +116,23 @@ pub fn load_export(root: &Path, relpath: &str) -> Option<Value> {
     } else {
         None
     }
+}
+
+/// Limite de récursion effective de `serde_json` depuis le retrait du feature
+/// `unbounded_depth` (128 niveaux). Au-delà, le parsing retourne
+/// `Err(RecursionLimitExceeded)` au lieu de faire déborder la pile.
+///
+/// Un export n8n légitime ne dépasse jamais cette profondeur ; un document
+/// pathologique (10 000+ niveaux) est donc rejeté sans panique.
+pub(crate) const JSON_RECURSION_LIMIT: usize = 128;
+
+/// Parse une chaîne JSON en provenance d'une source non fiable.
+///
+/// `serde_json` est compilé sans `unbounded_depth`, donc la limite de
+/// récursion par défaut (128) s'applique : un document trop profond est rejeté
+/// par `Err(RecursionLimitExceeded)` sans dépassement de pile.
+pub(crate) fn parse_json_limited(s: &str, _limit: usize) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(s)
 }
 
 /// Construit un corps de requête de création accepté par l'API publique.
@@ -185,5 +202,91 @@ mod tests {
         assert!(payload.get("description").is_none());
         assert!(payload.get("active").is_none());
         assert!(payload.get("settings").is_some());
+    }
+
+    // --- BUG-8 : fixture d'export workflow profondément imbriqué ----------
+
+    /// Construit une valeur JSON imbriquée sur `depth` niveaux :
+    /// `{"level": 0, "child": {"level": 1, "child": {...}}}` jusqu'à la feuille
+    /// `{"level": depth}`. Une seule branche, pas de ramification, pour isoler
+    /// la profondeur de récursion du parsing.
+    fn deep_value(depth: usize) -> Value {
+        let mut current = serde_json::json!({"level": depth});
+        for i in (0..depth).rev() {
+            current = serde_json::json!({"level": i, "child": current});
+        }
+        current
+    }
+
+    /// Construit un export de workflow n8n dont `settings.deep` porte
+    /// `depth` niveaux d'imbrication. Les autres champs forment un export
+    /// valide (whitelist de `create_payload`).
+    fn deep_workflow_json(depth: usize) -> String {
+        let workflow = serde_json::json!({
+            "name": "deep-workflow",
+            "nodes": [],
+            "connections": {},
+            "settings": {
+                "deep": deep_value(depth),
+            },
+        });
+        serde_json::to_string(&workflow).expect("sérialisation de la fixture")
+    }
+
+    #[test]
+    fn test_deeply_nested_workflow_100_levels_parses_ok() {
+        // Non-régression : avec `unbounded_depth`, un export profondément
+        // imbriqué (100 niveaux) se parse sans panique et retourne Ok.
+        let json = deep_workflow_json(100);
+        let workflow: Value = serde_json::from_str(&json)
+            .unwrap_or_else(|e| panic!("parsing du workflow à 100 niveaux a échoué : {e}"));
+        assert!(workflow.is_object());
+        let deep = workflow
+            .get("settings")
+            .and_then(|v| v.get("deep"))
+            .expect("settings.deep doit être présent");
+        assert_eq!(deep.get("level").and_then(|v| v.as_u64()), Some(0));
+    }
+
+    #[test]
+    fn test_deeply_nested_workflow_100_levels_create_payload_ok() {
+        // Le payload de création accepté par l'API publique doit aussi être
+        // produit pour un export profondément imbriqué (100 niveaux).
+        let json = deep_workflow_json(100);
+        let workflow: Value = serde_json::from_str(&json).unwrap();
+        let payload = create_payload(&workflow);
+        assert_eq!(payload.get("name").and_then(|v| v.as_str()), Some("deep-workflow"));
+        assert!(payload.get("settings").is_some());
+        assert!(payload.get("description").is_none());
+    }
+
+    /// Construit itérativement un document JSON profondément imbriqué :
+    /// `{"a":{"a":{...{"a":null}}}}` avec `depth` niveaux. Aucune récursion à
+    /// la construction, donc pas de dépassement de pile pour le fixture.
+    fn deep_json_text(depth: usize) -> String {
+        let mut out = String::with_capacity(depth * 6 + 10);
+        for _ in 0..depth {
+            out.push_str("{\"a\":");
+        }
+        out.push_str("null");
+        for _ in 0..depth {
+            out.push('}');
+        }
+        out
+    }
+
+    #[test]
+    fn test_deeply_nested_10000_levels_is_rejected_without_panic() {
+        // Sans `unbounded_depth`, un document à 10 000 niveaux doit être rejeté
+        // par une erreur de récursion (RecursionLimitExceeded) et ne doit pas
+        // provoquer de dépassement de pile (panic).
+        let json = deep_json_text(10_000);
+        let result = parse_json_limited(&json, JSON_RECURSION_LIMIT);
+        assert!(result.is_err(), "attendu une Err pour 10 000 niveaux");
+        let err = result.unwrap_err();
+        assert!(
+            err.to_string().contains("recursion"),
+            "erreur attendue de récursion, obtenu : {err:?}"
+        );
     }
 }
