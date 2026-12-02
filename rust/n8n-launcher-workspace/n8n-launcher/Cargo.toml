@@ -30,7 +30,7 @@ ctrlc = "3.5"
 tokio = { version = "1", features = ["rt", "process"] }
 
 # HTTP
-reqwest = { version = "0.12", features = ["json", "blocking"] }
+reqwest = { version = "0.12", features = ["json", "blocking", "cookies"] }
 urlencoding = "2"
 
 # SQLite
@@ -59,3 +59,7 @@ gui = []
 # Development-only: expose the iced-mcp bridge so an AI agent can inspect and
 # drive the running app. Activated at runtime with `ICED_MCP=1`.
 dev-mcp = ["dep:iced-mcp"]
+
+[dev-dependencies]
+# Serveur mock HTTP pour tester le CookieStore de reqwest dans owner.rs
+wiremock = "0.6"
