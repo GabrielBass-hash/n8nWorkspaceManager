@@ -1,22 +1,21 @@
 # cargo-deny policy for n8n-launcher.
 #
-# Politique de licences : MIT/Apache ou permisifs larges.
+# Depuis la config version 2 de cargo-deny, les clés `default`, `deny`,
+# `copyleft`, `allow-osi-fsf-free` et `unlicensed` ont été supprimées :
+# toute licence est refusée sauf si elle figure explicitement dans `allow`.
 #
-# - `default = "allow"` : toute licence non listée est autorisée (politique
-#   large, le projet n'a pas vocation à bloquer sur une licence méconnue).
-# - `allow` : licences expressément visées (MIT, Apache-2.0 et dérivés
-#   permissifs courants).
-# - `deny` : copyleft fort et dérivés que le projet ne veut pas embarquer.
-#
-# Le job CI `deny` (cargo-deny) échoue si une dépendance utilise une licence
-# `deny`.
+# Politique : licences permissives larges (MIT/Apache et dérivés). Le
+# copyleft fort (GPL/AGPL/LGPL) n'est volontairement PAS listé : une
+# dépendance qui ne serait disponible que sous ces licences ferait échouer
+# le job `deny`.
 
 [licenses]
-default = "allow"
-
+# Licences effectivement rencontrées dans l'arbre de dépendances (voir
+# `cargo metadata`). Toute licence absente de cette liste est refusée.
 allow = [
     "MIT",
     "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
     "ISC",
     "BSD-2-Clause",
     "BSD-3-Clause",
@@ -24,19 +23,14 @@ allow = [
     "Unlicense",
     "Zlib",
     "MPL-2.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "BSL-1.0",
 ]
+# Une licence autorisée mais absente de l'arbre n'est pas une erreur.
+unused-allowed-license = "allow"
 
-deny = [
-    "GPL-2.0-only",
-    "GPL-2.0-or-later",
-    "GPL-3.0-only",
-    "GPL-3.0-or-later",
-    "AGPL-3.0-only",
-    "AGPL-3.0-or-later",
-    "LGPL-2.1-only",
-    "LGPL-2.1-or-later",
-    "LGPL-3.0-only",
-    "LGPL-3.0-or-later",
-    "SSPL-1.0",
-    "Commons Clause",
-]
+# Le crate racine n'est pas publié (publish = false) et ne déclare pas de
+# licence : ne pas le traiter comme « unlicensed ».
+[licenses.private]
+ignore = true
