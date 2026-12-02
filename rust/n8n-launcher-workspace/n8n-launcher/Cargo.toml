@@ -27,7 +27,7 @@ which = "6"
 libc = "0.2"
 tempfile = "3"
 ctrlc = "3.5"
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "process"] }
 
 # HTTP
 reqwest = { version = "0.12", features = ["json", "blocking"] }
@@ -46,6 +46,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Regex (secret redaction in monitoring)
 regex = "1"
 lazy_static = "1"
+
+# Résolution des binaires Chromium (chemins Homebrew / Applications).
+glob = "0.3"
 
 [features]
 # The iced shell is the product: a default build must produce a runnable GUI,

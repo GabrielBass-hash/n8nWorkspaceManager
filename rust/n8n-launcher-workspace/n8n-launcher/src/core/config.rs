@@ -103,6 +103,9 @@ impl ConfigStore {
         let tx = conn.transaction()?;
         self.write(&tx, config)?;
         tx.commit()?;
+        // Les sidecars WAL (-wal / -shm) sont créés par SQLite au commit, avec
+        // l'umask du processus : il faut les restreindre après chaque écriture.
+        restrict_db_files(&self.path)?;
         Ok(())
     }
 
@@ -127,6 +130,7 @@ impl ConfigStore {
         let result = f(&mut config);
         self.write(&tx, &config)?;
         tx.commit()?;
+        restrict_db_files(&self.path)?;
         Ok(result)
     }
 
@@ -259,6 +263,7 @@ impl ConfigStore {
         let tx = conn.transaction()?;
         self.write(&tx, &config)?;
         tx.commit()?;
+        restrict_db_files(&self.path)?;
         tracing::info!("Migrated legacy config {} to SQLite database {}", legacy.display(), self.path.display());
         Ok(())
     }
@@ -331,6 +336,9 @@ mod tests {
     use super::*;
     use crate::core::models::{DbConfig, DbMode, Workspace};
     use std::path::PathBuf;
+
+    #[cfg(unix)]
+    use libc;
 
     fn test_config_store(tmpdir: &std::path::Path) -> ConfigStore {
         ConfigStore::new(tmpdir.join("launcher.db"))
@@ -522,5 +530,150 @@ mod tests {
             let mode = meta.permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    fn db_path(tmpdir: &tempfile::TempDir) -> PathBuf {
+        tmpdir.path().join("launcher.db")
+    }
+
+    fn db_sidecars(db: &Path) -> Vec<PathBuf> {
+        vec![
+            db.to_path_buf(),
+            PathBuf::from(format!("{}-wal", db.display())),
+            PathBuf::from(format!("{}-shm", db.display())),
+        ]
+    }
+
+    #[cfg(unix)]
+    fn assert_db_files_0600(db: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        for path in db_sidecars(db) {
+            if path.exists() {
+                let mode = path.metadata().unwrap().permissions().mode() & 0o777;
+                assert_eq!(
+                    mode,
+                    0o600,
+                    "{:?} n'est pas en 0600 (mode {mode:o})",
+                    path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_restrict_db_files_on_missing_file_does_not_panic() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let missing = tmpdir.path().join("nonexistent.db");
+        assert!(!missing.exists());
+        // Ne doit pas paniquer sur un fichier (ni des sidecars) absent.
+        let _ = restrict_db_files(&missing);
+    }
+
+    /// Crée les sidecars `-wal` et `-shm` avec des droits permissifs (0o644)
+    /// sous umask 0o000, pour simuler le sidecar que SQLite aurait créé au
+    /// commit avec un umask permissif.
+    #[cfg(unix)]
+    fn create_permissive_sidecars(db: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let old_mask = unsafe { libc::umask(0o000) };
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = PathBuf::from(format!("{}{}", db.display(), suffix));
+            std::fs::write(&sidecar, b"").unwrap();
+            let perms = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(&sidecar, perms).unwrap();
+        }
+        unsafe { libc::umask(old_mask) };
+    }
+
+    #[test]
+    fn test_save_restricts_preexisting_sidecars() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let db = db_path(&tmpdir);
+
+        let store = test_config_store(tmpdir.path());
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+
+        // Simule un -wal / -shm laissé par SQLite avec des droits trop larges.
+        #[cfg(unix)]
+        create_permissive_sidecars(&db);
+
+        // Un second save() doit restreindre les sidecars créés au commit.
+        store.save(&config).unwrap();
+        #[cfg(unix)]
+        assert_db_files_0600(&db);
+    }
+
+    #[test]
+    fn test_mutate_restricts_preexisting_sidecars() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let db = db_path(&tmpdir);
+
+        let store = test_config_store(tmpdir.path());
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+
+        #[cfg(unix)]
+        create_permissive_sidecars(&db);
+
+        let workspace = Workspace::new(
+            "ws-1".to_string(),
+            "Test WS".to_string(),
+            PathBuf::from("/tmp/ws1"),
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        store
+            .mutate(|config| config.workspaces.push(workspace))
+            .unwrap();
+        #[cfg(unix)]
+        assert_db_files_0600(&db);
+    }
+
+    #[test]
+    fn test_save_with_umask_zero_restricts_all_db_files() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let db = db_path(&tmpdir);
+
+        // Premier save : crée les tables (le -wal éventuel est restreint par
+        // l'appel de connect()).
+        let store = test_config_store(tmpdir.path());
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+
+        // Connexion garde-active en WAL avec une lecture, pour que le -wal
+        // créé par le second save() survive à la fermeture de sa connexion.
+        let keepalive = rusqlite::Connection::open(&db).unwrap();
+        keepalive.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+        keepalive
+            .query_row("SELECT count(*) FROM meta", [], |_| Ok(()))
+            .ok();
+
+        #[cfg(unix)]
+        {
+            // umask 0o000 : le -wal créé par le commit du second save()
+            // hériterait de droits larges s'il n'est pas restreint après le
+            // commit (ce qui arrive sur main aujourd'hui).
+            let old_mask = unsafe { libc::umask(0o000) };
+            store.save(&config).unwrap();
+            unsafe { libc::umask(old_mask) };
+        }
+
+        drop(keepalive);
+
+        #[cfg(unix)]
+        assert_db_files_0600(&db);
     }
 }
