@@ -384,10 +384,7 @@ pub fn cleanup_stale_in(target: &Path, system: &str) -> bool {
     let mut old_name = target.to_path_buf().into_os_string();
     old_name.push(".old");
     let old = std::path::PathBuf::from(old_name);
-    if std::fs::remove_file(&old).is_err() {
-        return false;
-    }
-    true
+    std::fs::remove_file(&old).is_ok()
 }
 
 /// Nom du script d'aide détaché, par plateforme.
@@ -537,7 +534,7 @@ fn linux_source(asset: &str, target: &str, pid: u32) -> String {
         "cp \"$NEW\" \"$TMP\"".to_string(),
         "chmod +x \"$TMP\"".to_string(),
         "mv -f \"$TMP\" \"$OLD\"".to_string(),
-        format!("\"$OLD\" &"),
+        "\"$OLD\" &".to_string(),
         String::new(),
     ];
     lines.join("\n")

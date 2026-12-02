@@ -101,8 +101,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/n8n-launcher-workspace
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
       - name: Run cargo-deny license check
-        uses: EmbarkStudios/cargo-deny-action@v1
+        # `check licenses` uniquement : les avis de sécurité (advisories) sont
+        # traités par le job `audit` de release.yml et le cron cargo-audit.
+        run: cargo deny check licenses
 
   test:
     needs: hygiene

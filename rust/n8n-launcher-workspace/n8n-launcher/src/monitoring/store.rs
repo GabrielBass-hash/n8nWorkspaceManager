@@ -156,10 +156,7 @@ impl EventStore {
         }
 
         let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(
-            rusqlite::params_from_iter(params.into_iter()),
-            _row_to_event,
-        )?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params), _row_to_event)?;
         let mut events = Vec::new();
         for row in rows {
             events.push(row?);
@@ -242,10 +239,7 @@ impl EventStore {
         }
 
         let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(
-            rusqlite::params_from_iter(params.into_iter()),
-            _row_to_event,
-        )?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params), _row_to_event)?;
         let mut events = Vec::new();
         for row in rows {
             events.push(row?);
