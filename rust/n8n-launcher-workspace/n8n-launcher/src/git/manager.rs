@@ -91,7 +91,7 @@ where
 /// Return True if *path* is inside a git repository.
 pub fn git_is_repo(path: &Path) -> bool {
     match run_git_no_check(&["rev-parse", "--git-dir"], path, 30) {
-        Ok(output) => !output.trim().is_empty() || true, // rev-parse returns 0 even with empty output on success
+        Ok(_) => true, // rev-parse returns 0 even with empty output on success
         Err(_) => false,
     }
 }

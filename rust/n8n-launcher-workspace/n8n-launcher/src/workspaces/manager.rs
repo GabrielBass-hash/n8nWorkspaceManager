@@ -214,7 +214,7 @@ pub trait WorkspaceObserver: Send + Sync {
 pub struct WorkspaceManager {
     store: Arc<ConfigStore>,
     docker: Arc<DockerManager>,
-    observers: Arc<Mutex<Vec<(Box<dyn WorkspaceObserver>, *const ())>>>,
+    observers: Arc<Mutex<Vec<(Box<dyn WorkspaceObserver>, usize)>>>,
 }
 
 impl Clone for WorkspaceManager {
@@ -245,7 +245,7 @@ impl WorkspaceManager {
     }
 
     pub fn add_observer(&self, observer: Box<dyn WorkspaceObserver>) {
-        let ptr = observer.as_ref() as *const dyn WorkspaceObserver as *const ();
+        let ptr = observer.as_ref() as *const dyn WorkspaceObserver as *const () as usize;
         let mut obs = self.observers.lock().unwrap();
         if !obs.iter().any(|(_, p)| *p == ptr) {
             obs.push((observer, ptr));
@@ -253,7 +253,7 @@ impl WorkspaceManager {
     }
 
     pub fn remove_observer(&self, observer: &dyn WorkspaceObserver) {
-        let ptr = observer as *const dyn WorkspaceObserver as *const ();
+        let ptr = observer as *const dyn WorkspaceObserver as *const () as usize;
         let mut obs = self.observers.lock().unwrap();
         obs.retain(|(_, p)| *p != ptr);
     }
@@ -1301,6 +1301,19 @@ impl WorkspaceManager {
 
     pub fn _workspace_db_mode(&self, workspace_id: &str) -> DbMode {
         self.find(workspace_id).map(|w| w.db.mode).unwrap_or(DbMode::NONE)
+    }
+}
+
+/// Spike REF-1 : WorkspaceManager doit être Send pour pouvoir être déplacé
+/// dans `spawn_blocking` et partagé via `Arc` entre les tâches UI.
+#[cfg(test)]
+mod assert_send_tests {
+    use super::*;
+
+    #[test]
+    fn test_workspace_manager_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<WorkspaceManager>();
     }
 }
 

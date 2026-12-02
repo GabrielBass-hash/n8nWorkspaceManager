@@ -446,11 +446,23 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                     closed_ids.push(ws_id.clone());
                 }
             }
-            for ws_id in closed_ids {
-                state.browser_children.remove(&ws_id);
-                return workspace_op(state, ws_id.clone(), "Arrêt", |manager, id| {
-                    manager.stop_with_sync(id).map(|_| ())
-                });
+            if !closed_ids.is_empty() {
+                // Un seul Task par tick serait insoutenable avec git+CI dans le
+                // teardown : on batch toutes les ops stop_with_sync. L'entrée
+                // browser_children est retirée pour chaque id traité, que l'op
+                // réussisse ou échoue (le child a déjà quitté ; l'utilisateur
+                // relancera manuellement en cas d'échec).
+                let mut tasks = Vec::new();
+                for ws_id in &closed_ids {
+                    state.browser_children.remove(ws_id);
+                    tasks.push(workspace_op(
+                        state,
+                        ws_id.clone(),
+                        "Arrêt",
+                        |manager, id| manager.stop_with_sync(id).map(|_| ()),
+                    ));
+                }
+                return iced::Task::batch(tasks);
             }
         }
         Message::Notice(text, error) => {
