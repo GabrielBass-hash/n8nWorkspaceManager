@@ -38,6 +38,24 @@ jobs:
             exit 1
           fi
 
+  msrv:
+    # La MSRV est la version stable de la CI moins 1 ou 2 (ici 1.90, stable
+    # étant 1.92 en décembre 2026). Ce job empêche tout ré-écriture accidentelle
+    # de rust-version vers une version plus récente sans adapter le code.
+    needs: hygiene
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.90
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/n8n-launcher-workspace
+      - name: Check with MSRV
+        run: cargo check --workspace --all-features
+
   test:
     needs: hygiene
     # The default build has the iced shell enabled, so `--all-features` tests
