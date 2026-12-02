@@ -56,6 +56,17 @@ jobs:
       - name: Check with MSRV
         run: cargo check --workspace --all-features
 
+  fmt:
+    needs: hygiene
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo fmt --check
+
   test:
     needs: hygiene
     # The default build has the iced shell enabled, so `--all-features` tests
