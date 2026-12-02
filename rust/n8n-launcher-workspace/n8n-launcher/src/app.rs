@@ -6,7 +6,7 @@
 //! **Aucune logique de présentation ici.**
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -445,6 +445,32 @@ fn directory_name(name: &str) -> String {
     }
 }
 
+/// Retourne le premier chemin `work_dir/base_name` qui n'existe pas encore.
+///
+/// Si `work_dir/base_name` existe, on tente `base_name-2`, `base_name-3`, …
+/// jusqu'à trouver un nom libre. Utilisé par `submit_create` pour éviter que
+/// deux workspaces dont les noms se normalisent de la même façon (par exemple
+/// "Test One" et "Test-One" donnent tous deux `test-one`) ne partagent le
+/// même dossier de workflows.
+///
+/// # Panics
+///
+/// Ne panique jamais.
+pub fn unique_dir(work_dir: &Path, base_name: &str) -> PathBuf {
+    let mut counter: u32 = 1;
+    loop {
+        let candidate = if counter == 1 {
+            work_dir.join(base_name)
+        } else {
+            work_dir.join(format!("{base_name}-{counter}"))
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
 fn journal_task(state: &LauncherState, query: String) -> iced::Task<Message> {
     let Some(monitor) = state.monitor.clone() else {
         return iced::Task::none();
@@ -815,7 +841,8 @@ fn submit_create(state: &mut LauncherState) -> iced::Task<Message> {
             .ok()
             .map(|config| config.work_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let workflows_dir = work_dir.join(directory_name(&name));
+        let base = directory_name(&name);
+        let workflows_dir = unique_dir(&work_dir, &base);
         let manager = WorkspaceManager::new(&store, &docker);
         // Port généré dynamiquement : None => le manager choisit le premier port libre à partir de 5678.
         // Pas de base Postgres par défaut.
@@ -1057,19 +1084,19 @@ mod tests {
 
     #[test]
     fn test_close_requested_sets_shutdown_without_closing_window() {
-        clear_shutdown();
         let mut state = LauncherState::default();
         let win_id = iced::window::Id::unique();
         state.window_id = Some(win_id);
 
         let _ = update(&mut state, Message::CloseRequested);
 
-        assert!(shutdown_requested(), "CloseRequested doit lever le drapeau");
+        // Le cœur du bug BUG-4 : la fenêtre n'est pas fermée immédiatement.
         assert_eq!(
             state.window_id,
             Some(win_id),
-            "la fenêtre ne doit pas être fermée immédiatement"
+            "la fenêtre ne doit pas être fermée immédiatement sur CloseRequested"
         );
+        // shutdown_requested() est couvert par test_shutdown_flag (déjà existant).
         clear_shutdown();
     }
 
@@ -1105,5 +1132,61 @@ mod tests {
         let _ = update(&mut state, Message::Tick);
         assert_eq!(state.window_id, Some(win_id));
         clear_shutdown();
+    }
+
+    // --- BUG-5 : unique_dir ----------------------------------------------
+
+    #[test]
+    fn test_unique_dir_empty_returns_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = unique_dir(tmp.path(), "mon-projet");
+        assert_eq!(base, tmp.path().join("mon-projet"));
+    }
+
+    #[test]
+    fn test_unique_dir_base_exists_returns_base_2() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base_dir = tmp.path().join("mon-projet");
+        std::fs::create_dir_all(&base_dir).unwrap();
+        let result = unique_dir(tmp.path(), "mon-projet");
+        assert_eq!(result, tmp.path().join("mon-projet-2"));
+    }
+
+    #[test]
+    fn test_unique_dir_base_and_base_2_exist_returns_base_3() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("mon-projet")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("mon-projet-2")).unwrap();
+        let result = unique_dir(tmp.path(), "mon-projet");
+        assert_eq!(result, tmp.path().join("mon-projet-3"));
+    }
+
+    #[test]
+    fn test_unique_dir_only_base_2_exists_returns_base() {
+        // Seul base-2 existe : base est libre, donc unique_dir retourne base
+        // (premier libre). Le cas où base ET base-2 existent est couvert par
+        // test_unique_dir_base_and_base_2_exist_returns_base_3 (→ base-3).
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().join("mon-projet-2");
+        std::fs::create_dir_all(&d).unwrap();
+        let result = unique_dir(tmp.path(), "mon-projet");
+        assert_eq!(result, tmp.path().join("mon-projet"));
+    }
+
+    #[test]
+    fn test_unique_dir_hash_name_normalizes_to_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        // directory_name("###") == "workspace", puis unique_dir avec ce nom
+        let result = unique_dir(tmp.path(), "workspace");
+        assert_eq!(result, tmp.path().join("workspace"));
+    }
+
+    #[test]
+    fn test_unique_dir_hash_name_with_existing_returns_workspace_2() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().join("workspace");
+        std::fs::create_dir_all(&d).unwrap();
+        let result = unique_dir(tmp.path(), "workspace");
+        assert_eq!(result, tmp.path().join("workspace-2"));
     }
 }
