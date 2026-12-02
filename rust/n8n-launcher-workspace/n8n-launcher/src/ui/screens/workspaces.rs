@@ -307,7 +307,6 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
     components::card::<Message>(
         button(body)
             .width(Length::Fill)
-            .height(Length::Fill)
             .padding([Spacing::SM - 2.0, 0.0])
             .style(components::button::bare_button)
             .on_press(Message::Workspaces(WorkspaceMessage::CardClicked(ws.id.clone()))),
