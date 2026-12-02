@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::core::config::ConfigStore;
@@ -25,57 +24,26 @@ use crate::workspaces::errors::WorkspaceOpError;
 use crate::workspaces::manager::WorkspaceManager;
 use crate::workspaces::status::WorkspaceAction;
 
+pub mod lifecycle;
+pub mod settings;
+pub mod tasks;
+
+use self::settings::update_settings;
+use self::tasks::{
+    directory_name, journal_task, rename_workspace, submit_create, unique_dir, workspace_op,
+};
+
+// Ré-export des éléments de cycle de vie utilisés par main.rs et par update().
+pub use self::lifecycle::{
+    GuiUnavailable, clear_shutdown, close_session, display_available, ensure_application,
+    install_signal_handlers, request_shutdown, shutdown_requested,
+};
+
 /// Fréquence du tick (ms) : notices + shutdown + signaux.
 pub const SIGNAL_TICK_MS: u64 = 200;
 
 /// Flag de smoke test artifact.
 pub const SELF_TEST_FLAG: &str = "--self-test";
-
-static SHUTDOWN: std::sync::OnceLock<AtomicBool> = std::sync::OnceLock::new();
-
-fn shutdown_flag() -> &'static AtomicBool {
-    SHUTDOWN.get_or_init(|| AtomicBool::new(false))
-}
-
-/// Demande à l'app iced de quitter.
-pub fn request_shutdown() -> bool {
-    shutdown_flag().store(true, Ordering::SeqCst);
-    true
-}
-
-/// Vrai une fois `request_shutdown` appelé.
-pub fn shutdown_requested() -> bool {
-    shutdown_flag().load(Ordering::SeqCst)
-}
-
-/// Oublie la demande (tests / redémarrage).
-pub fn clear_shutdown() {
-    shutdown_flag().store(false, Ordering::SeqCst);
-}
-
-/// Un affichage est-il disponible ?
-pub fn display_available() -> bool {
-    if cfg!(target_os = "linux") {
-        std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok()
-    } else {
-        true
-    }
-}
-
-/// Le shell ne peut pas s'afficher.
-#[derive(Debug)]
-pub struct GuiUnavailable(pub String);
-
-impl std::fmt::Display for GuiUnavailable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "GuiUnavailable: {}", self.0)
-    }
-}
-
-impl std::error::Error for GuiUnavailable {}
-
-/// Iced crée son Application à chaque `run()`.
-pub fn ensure_application() {}
 
 /// Ouvre le shell lanceur.
 pub fn run_gui(
@@ -136,79 +104,6 @@ pub fn run_gui(
 /// Premier lancement (wizard).
 pub fn prompt_first_launch(store: &ConfigStore, docker: &DockerManager) -> anyhow::Result<bool> {
     screens::wizard::prompt(store, docker, window(&LauncherState::default()))
-}
-
-/// Ferme tous les workspaces, puis journalise la fin de session.
-pub fn close_session(
-    store: &ConfigStore,
-    docker: &DockerManager,
-    started: Instant,
-    monitor: Option<&EventStore>,
-) -> anyhow::Result<()> {
-    let running = store
-        .load()
-        .map(|c| {
-            c.workspaces
-                .iter()
-                .filter(|w| w.state != WorkspaceState::STOPPED)
-                .count()
-        })
-        .unwrap_or(0);
-    let manager = WorkspaceManager::new(store, docker);
-    if let Ok(config) = store.load() {
-        for workspace in config.workspaces {
-            let _ = manager.stop_with_sync(&workspace.id);
-        }
-    }
-    let message = format!(
-        "Surveillance terminée — session de {}, {} workspace(s) en cours à la fermeture",
-        session_length(started),
-        running
-    );
-    tracing::info!("{message}");
-    if let Some(monitor) = monitor {
-        let _ = monitor.append(&Event::new(
-            "session.end".to_string(),
-            "INFO".to_string(),
-            message,
-        ));
-    }
-    clear_shutdown();
-    Ok(())
-}
-
-/// Best-effort : arrête tous les workspaces.
-pub fn stop_all(store: &ConfigStore, docker: &DockerManager) {
-    let manager = WorkspaceManager::new(store, docker);
-    if let Ok(config) = store.load() {
-        for workspace in config.workspaces {
-            let _ = manager.stop_with_sync(&workspace.id);
-        }
-    }
-}
-
-fn session_length(started: Instant) -> String {
-    let seconds = started.elapsed().as_secs_f64().round() as u64;
-    format!(
-        "{}:{:02}:{:02}",
-        seconds / 3600,
-        (seconds % 3600) / 60,
-        seconds % 60
-    )
-}
-
-/// Handlers de signaux pour un arrêt gracieux.
-pub fn install_signal_handlers(store: &ConfigStore, docker: &DockerManager) {
-    static STORE: std::sync::OnceLock<Arc<ConfigStore>> = std::sync::OnceLock::new();
-    static DOCKER: std::sync::OnceLock<Arc<DockerManager>> = std::sync::OnceLock::new();
-    let _ = STORE.set(Arc::new(store.clone()));
-    let _ = DOCKER.set(Arc::new(docker.clone()));
-    if let (Some(store), Some(docker)) = (STORE.get().cloned(), DOCKER.get().cloned()) {
-        let _ = ctrlc::set_handler(move || {
-            stop_all(&store, &docker);
-            request_shutdown();
-        });
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -391,116 +286,6 @@ pub enum Message {
     MousePressed,
     /// Mises à jour vérifiées.
     UpdatesChecked(Result<(String, bool), String>),
-}
-
-/// Tâche bloquante sur tokio.
-fn blocking(job: impl FnOnce() -> Message + Send + 'static) -> iced::Task<Message> {
-    iced::Task::future(async move {
-        match tokio::task::spawn_blocking(job).await {
-            Ok(message) => message,
-            Err(err) => Message::Notice(format!("Tâche interrompue : {err}"), true),
-        }
-    })
-}
-
-/// Opération manager non bloquante.
-/// Réutilise `state.manager` (Arc partagé) au lieu de reconstruire un
-/// WorkspaceManager à chaque appel (REF-1).
-fn workspace_op<F>(
-    state: &LauncherState,
-    id: String,
-    verb: &'static str,
-    operation: F,
-) -> iced::Task<Message>
-where
-    F: Fn(&WorkspaceManager, &str) -> Result<(), WorkspaceOpError> + Send + 'static,
-{
-    let Some(manager) = state.manager.clone() else {
-        return iced::Task::none();
-    };
-    blocking(move || {
-        let result = operation(&manager, &id);
-        Message::WorkspaceOpFinished {
-            id,
-            verb: verb.to_string(),
-            result,
-        }
-    })
-}
-
-fn directory_name(name: &str) -> String {
-    let base: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = base.trim_matches('-');
-    if trimmed.is_empty() {
-        "workspace".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-/// Retourne le premier chemin `work_dir/base_name` qui n'existe pas encore.
-///
-/// Si `work_dir/base_name` existe, on tente `base_name-2`, `base_name-3`, …
-/// jusqu'à trouver un nom libre. Utilisé par `submit_create` pour éviter que
-/// deux workspaces dont les noms se normalisent de la même façon (par exemple
-/// "Test One" et "Test-One" donnent tous deux `test-one`) ne partagent le
-/// même dossier de workflows.
-///
-/// # Panics
-///
-/// Ne panique jamais.
-pub fn unique_dir(work_dir: &Path, base_name: &str) -> PathBuf {
-    let mut counter: u32 = 1;
-    loop {
-        let candidate = if counter == 1 {
-            work_dir.join(base_name)
-        } else {
-            work_dir.join(format!("{base_name}-{counter}"))
-        };
-        if !candidate.exists() {
-            return candidate;
-        }
-        counter += 1;
-    }
-}
-
-fn journal_task(state: &LauncherState, query: String) -> iced::Task<Message> {
-    let Some(monitor) = state.monitor.clone() else {
-        return iced::Task::none();
-    };
-    let level = state.journal.level.clone();
-    blocking(move || {
-        let events = monitor
-            .search_events(
-                if query.trim().is_empty() {
-                    None
-                } else {
-                    Some(&query)
-                },
-                None,
-                level.as_deref(),
-                None,
-                None,
-                Some(200),
-            )
-            .map(|mut e| {
-                e.reverse();
-                e
-            });
-        match events {
-            Ok(events) => Message::JournalLoaded(events),
-            Err(err) => Message::Notice(format!("Journal indisponible : {err}"), true),
-        }
-    })
 }
 
 /// `update`.
@@ -824,118 +609,6 @@ fn open_workspace(state: &LauncherState, id: String) -> iced::Task<Message> {
             .map(|_reachable| ())
             .map_err(|e| WorkspaceOpError::Other(e))
     })
-}
-
-fn submit_create(state: &mut LauncherState) -> iced::Task<Message> {
-    let (Some(store), Some(_docker)) = (state.store.clone(), state.docker.clone()) else {
-        return iced::Task::none();
-    };
-    let manager = state.manager.clone();
-    let name = state.workspaces_screen.edit_name.trim().to_string();
-    if name.is_empty() {
-        state.notify("Le nom du workspace est requis".to_string(), true);
-        return iced::Task::none();
-    }
-    blocking(move || {
-        let manager = manager.expect("WorkspaceManager initialisé");
-        let work_dir = store
-            .load()
-            .ok()
-            .map(|config| config.work_dir)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let base = directory_name(&name);
-        let workflows_dir = unique_dir(&work_dir, &base);
-        // Port généré dynamiquement : None => le manager choisit le premier port libre à partir de 5678.
-        // Pas de base Postgres par défaut.
-        let result = manager.create(
-            &name,
-            workflows_dir,
-            Some(DbConfig::new(DbMode::NONE)),
-            None,
-            None,
-        );
-        Message::CreateFinished(result.map_err(|e| e.to_string()))
-    })
-}
-
-/// Renomme un workspace en cours d'édition inline.
-fn rename_workspace(
-    state: &mut LauncherState,
-    id: String,
-    new_name: String,
-) -> iced::Task<Message> {
-    let (Some(_store), Some(_docker)) = (state.store.clone(), state.docker.clone()) else {
-        return iced::Task::none();
-    };
-    let manager = state.manager.clone();
-    state.workspaces_screen.busy.insert(id.clone());
-    blocking(move || {
-        let manager = manager.expect("WorkspaceManager initialisé");
-        let mut changes = std::collections::HashMap::new();
-        changes.insert("name".to_string(), new_name);
-        let result = manager
-            .update(&id, &changes)
-            .map(|_| ())
-            .map_err(|e| WorkspaceOpError::Other(e));
-        Message::WorkspaceOpFinished {
-            id,
-            verb: "Renommage".to_string(),
-            result,
-        }
-    })
-}
-
-fn update_settings(state: &mut LauncherState, msg: SettingsMessage) -> iced::Task<Message> {
-    match msg.clone() {
-        SettingsMessage::CheckUpdates => {
-            state.settings.checking_updates = true;
-            state.settings.update_error = None;
-            let current = state.settings.update_current.clone();
-            return blocking(move || {
-                let result = updater::fetch_latest_release(updater::REPO, None, 10)
-                    .map_err(|e| e.to_string())
-                    .map(|release| {
-                        (
-                            release.tag_name.clone(),
-                            updater::release_is_newer(&release, &current),
-                        )
-                    });
-                Message::UpdatesChecked(result)
-            });
-        }
-        SettingsMessage::OpenRelease => {
-            return blocking(move || {
-                match browser::open_url(&updater::release_page_url(updater::REPO)) {
-                    Ok(()) => Message::Notice("Lien ouvert dans le navigateur".to_string(), false),
-                    Err(err) => Message::Notice(err, true),
-                }
-            });
-        }
-        SettingsMessage::SaveToken | SettingsMessage::ClearToken => {
-            let (Some(_store), Some(_docker)) = (state.store.clone(), state.docker.clone()) else {
-                return iced::Task::none();
-            };
-            let cleared = matches!(msg, SettingsMessage::ClearToken);
-            let token = if cleared {
-                None
-            } else {
-                let value = state.settings.token_input.trim().to_string();
-                if value.is_empty() { None } else { Some(value) }
-            };
-            let manager = state.manager.clone();
-            screens::settings::update(&mut state.settings, &msg);
-            return blocking(move || {
-                let manager = manager.expect("WorkspaceManager initialisé");
-                let result = manager
-                    .set_github_token(token)
-                    .map(|_| cleared)
-                    .map_err(|e| e.to_string());
-                Message::TokenSaved(result)
-            });
-        }
-        _ => screens::settings::update(&mut state.settings, &msg),
-    }
-    iced::Task::none()
 }
 
 /// `view`.
