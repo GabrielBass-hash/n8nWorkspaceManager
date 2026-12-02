@@ -8,7 +8,6 @@ use iced::{Element, Length};
 
 use crate::app::{status_line, LauncherState, Message};
 use crate::ui::components;
-use crate::ui::icons::Icon;
 use crate::ui::screens::{self, Screen};
 use crate::ui::theme::{self, FontSize, Spacing};
 
@@ -34,14 +33,9 @@ fn header(state: &LauncherState) -> Element<'_, Message> {
     .spacing(Spacing::XS);
 
     let action: Element<'_, Message> = if state.screen == Screen::Workspaces {
-        components::button::icon_action::<Message>(
-            Icon::Plus,
-            "Nouveau",
-            Message::Workspaces(screens::workspaces::WorkspaceMessage::NewWorkspace),
-            components::button::ButtonKind::Primary,
-            theme::ON_ACCENT,
-        )
-        .into()
+        // Pas de bouton "Nouveau" dans l'en-tête : le clic sur l'espace vide
+        // (état vide) crée directement une carte avec le sample name.
+        Space::new().width(0.0).into()
     } else {
         let msg = if state.screen == Screen::Journal {
             Message::Journal(screens::journal::JournalMessage::Refresh)
@@ -74,7 +68,6 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
             screens::workspaces::view(
                 &state.workspaces_screen,
                 &state.workspaces,
-                &state.workspaces_screen.busy,
                 pending_delete(state),
             )
         }

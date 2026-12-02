@@ -121,6 +121,33 @@ mod tests {
     }
 
     #[test]
+    fn test_create_generates_port_when_none() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        // Premier workspace : port 5678 (libre).
+        let w1 = manager.create(
+            "Premier",
+            tmpdir.path().join("ws1"),
+            None,
+            None,
+            None,
+        ).unwrap();
+        assert_eq!(w1.port, 5678);
+        // Second workspace sans port explicite : génération dynamique, doit différer de 5678.
+        let w2 = manager.create(
+            "Second",
+            tmpdir.path().join("ws2"),
+            None,
+            None,
+            None,
+        ).unwrap();
+        assert_ne!(w2.port, 5678);
+        assert!(w2.port >= 5678);
+    }
+
+    #[test]
     fn test_github_token_roundtrip() {
         let tmpdir = tempfile::tempdir().unwrap();
         let (store, _) = make_store(tmpdir.path());
@@ -130,7 +157,6 @@ mod tests {
         manager.set_github_token(Some("tok".to_string())).unwrap();
         assert_eq!(manager.github_token().as_deref(), Some("tok"));
     }
-
     #[test]
     fn test_enable_disable_ci() {
         let tmpdir = tempfile::tempdir().unwrap();
