@@ -67,6 +67,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo fmt --check
 
+  clippy:
+    # -D warnings transforme chaque lint clippy en échec de build : un `unwrap()`
+    # ou un import inutilisé introduit par une PR fait échouer le CI avant tout
+    # examen humain. Le job est exécuté sur toutes les cibles (lib, bins, tests)
+    # pour que le verrou s'applique aussi au code de test.
+    needs: hygiene
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/n8n-launcher-workspace
+      - name: Lint with clippy (warnings are errors)
+        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
+
   test:
     needs: hygiene
     # The default build has the iced shell enabled, so `--all-features` tests

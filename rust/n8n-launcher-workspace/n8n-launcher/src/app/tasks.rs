@@ -8,22 +8,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::app::lifecycle::session_length;
-use crate::core::config::ConfigStore;
-use crate::core::models::{DbConfig, DbMode, Workspace, WorkspaceState};
-use crate::docker::manager::DockerManager;
-use crate::monitoring::events::Event;
-use crate::monitoring::store::EventStore;
-use crate::platform::browser;
-use crate::platform::updater;
-use crate::ui::screens::{
-    self, journal::JournalMessage, settings::SettingsMessage, workspaces::WorkspaceMessage,
-};
+use crate::core::models::{DbConfig, DbMode};
 use crate::workspaces::errors::WorkspaceOpError;
 use crate::workspaces::manager::WorkspaceManager;
-use crate::workspaces::status::WorkspaceAction;
 
-use super::{LauncherState, Message, SIGNAL_TICK_MS};
+use super::{LauncherState, Message};
 
 /// Tâche bloquante sur tokio.
 pub(crate) fn blocking(job: impl FnOnce() -> Message + Send + 'static) -> iced::Task<Message> {
@@ -163,7 +152,7 @@ pub(crate) fn submit_create(state: &mut LauncherState) -> iced::Task<Message> {
             None,
             None,
         );
-        Message::CreateFinished(result.map_err(|e| e.to_string()))
+        Message::CreateFinished(Box::new(result.map_err(|e| e.to_string())))
     })
 }
 
@@ -184,7 +173,7 @@ pub(crate) fn rename_workspace(
         let result = manager
             .update(&id, &changes)
             .map(|_| ())
-            .map_err(|e| WorkspaceOpError::Other(e));
+            .map_err(WorkspaceOpError::Other);
         Message::WorkspaceOpFinished {
             id,
             verb: "Renommage".to_string(),

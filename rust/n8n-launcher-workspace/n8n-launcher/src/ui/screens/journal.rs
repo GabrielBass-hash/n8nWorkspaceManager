@@ -96,7 +96,7 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
             state
                 .level
                 .as_deref()
-                .map_or(true, |l| e.level.eq_ignore_ascii_case(l))
+                .is_none_or(|l| e.level.eq_ignore_ascii_case(l))
         })
         .collect();
 
@@ -185,11 +185,13 @@ mod update_tests {
 
     #[test]
     fn test_level_filter() {
-        let mut state = State::default();
-        state.events = vec![
-            Event::new("a".into(), "INFO".into(), "m".into()),
-            Event::new("b".into(), "ERREUR".into(), "m".into()),
-        ];
+        let mut state = State {
+            events: vec![
+                Event::new("a".into(), "INFO".into(), "m".into()),
+                Event::new("b".into(), "ERREUR".into(), "m".into()),
+            ],
+            ..Default::default()
+        };
         update(
             &mut state,
             &JournalMessage::LevelChanged(Some("ERREUR".into())),
@@ -202,7 +204,8 @@ mod update_tests {
                 state
                     .level
                     .as_deref()
-                    .map_or(true, |l| e.level.eq_ignore_ascii_case(l))
+                    .map(|l| e.level.eq_ignore_ascii_case(l))
+                    .unwrap_or(true)
             })
             .collect();
         assert_eq!(kept.len(), 1);

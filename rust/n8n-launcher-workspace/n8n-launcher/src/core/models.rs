@@ -10,21 +10,20 @@ use std::path::PathBuf;
 /// ``NONE`` runs n8n without any database service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum DbMode {
     MANAGED,
+    #[default]
     NONE,
 }
 
-impl Default for DbMode {
-    fn default() -> Self {
-        DbMode::NONE
-    }
-}
 
 /// Lifecycle states the launcher can persist or display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum WorkspaceState {
+    #[default]
     STOPPED,
     STARTING,
     RUNNING,
@@ -32,11 +31,6 @@ pub enum WorkspaceState {
     ERROR,
 }
 
-impl Default for WorkspaceState {
-    fn default() -> Self {
-        WorkspaceState::STOPPED
-    }
-}
 
 pub const DEFAULT_POSTGRES_IMAGE: &str = "postgres:16";
 

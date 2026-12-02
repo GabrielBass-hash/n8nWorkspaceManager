@@ -6,17 +6,15 @@
 //! **Aucune logique de présentation ici.**
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::core::config::ConfigStore;
-use crate::core::models::{DbConfig, DbMode, Workspace, WorkspaceState};
+use crate::core::models::{Workspace, WorkspaceState};
 use crate::docker::manager::DockerManager;
 use crate::monitoring::events::Event;
 use crate::monitoring::store::EventStore;
 use crate::platform::browser;
-use crate::platform::updater;
 use crate::ui::screens::{
     self, Screen, journal::JournalMessage, settings::SettingsMessage, workspaces::WorkspaceMessage,
 };
@@ -30,7 +28,7 @@ pub mod tasks;
 
 use self::settings::update_settings;
 use self::tasks::{
-    directory_name, journal_task, rename_workspace, submit_create, unique_dir, workspace_op,
+    journal_task, rename_workspace, submit_create, workspace_op,
 };
 
 // Ré-export des éléments de cycle de vie utilisés par main.rs et par update().
@@ -85,7 +83,7 @@ pub fn run_gui(
         // `run_with_state` is the `ICED_MCP`-gated entry point of the bridge:
         // the attach only happens when the env var asks for it (see
         // `iced_mcp::enabled`), otherwise the plain iced app runs.
-        return iced_mcp::run_with_state(app, |s| {
+        iced_mcp::run_with_state(app, |s| {
             format!(
                 "screen={:?} workspaces={} busy={} notice={}",
                 s.screen,
@@ -94,7 +92,7 @@ pub fn run_gui(
                 s.notice.is_some()
             )
         })
-        .map_err(|e| anyhow::anyhow!("iced run failed: {e}"));
+        .map_err(|e| anyhow::anyhow!("iced run failed: {e}"))
     }
     #[cfg(not(feature = "dev-mcp"))]
     app.run()
@@ -210,11 +208,10 @@ impl LauncherState {
             .unwrap_or(false);
         self.settings.token_present = token_present;
         // Email propriétaire lu une fois, jamais dans `view`.
-        if let Some(store) = &self.store {
-            if let Ok(config) = store.load() {
+        if let Some(store) = &self.store
+            && let Ok(config) = store.load() {
                 self.settings.owner_email = config.owner_email;
             }
-        }
     }
 
     fn notify(&mut self, text: String, error: bool) {
@@ -277,7 +274,7 @@ pub enum Message {
         result: Result<(), WorkspaceOpError>,
     },
     /// Création terminée.
-    CreateFinished(Result<Workspace, String>),
+    CreateFinished(Box<Result<Workspace, String>>),
     /// Journal chargé.
     JournalLoaded(Vec<Event>),
     /// Token enregistré.
@@ -344,7 +341,7 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                             manager
                                 .stop_with_sync(id)
                                 .map(|_| ())
-                                .map_err(|e| WorkspaceOpError::Other(e))
+                                .map_err(WorkspaceOpError::Other)
                         },
                     ));
                 }
@@ -414,15 +411,14 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                 // double-clic sur une carte ne peut jamais être détecté (le premier clic
                 // sur une carte pose `last_card_click`, et ce handler l'efface avant que
                 // le second clic ne puisse le consommer).
-                if let Some((_, last_card_time)) = &state.last_card_click {
-                    if Instant::now().duration_since(*last_card_time) <= Duration::from_millis(300)
+                if let Some((_, last_card_time)) = &state.last_card_click
+                    && Instant::now().duration_since(*last_card_time) <= Duration::from_millis(300)
                     {
                         return iced::Task::none();
                     }
-                }
                 let now = Instant::now();
-                if let Some(last) = state.last_click {
-                    if now.duration_since(last) <= Duration::from_millis(300) {
+                if let Some(last) = state.last_click
+                    && now.duration_since(last) <= Duration::from_millis(300) {
                         state.last_click = None;
                         // Pré-remplit le sample name avant de créer.
                         screens::workspaces::update(
@@ -431,7 +427,6 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                         );
                         return submit_create(state);
                     }
-                }
                 state.last_click = Some(now);
             }
         }
@@ -471,8 +466,8 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             // Après une ouverture réussie, lancer n8n en mode app
             // (sans barre d'adresse ni barre de recherche). Si Chromium est
             // indisponible, on ouvre dans le navigateur par défaut en fallback.
-            if verb == "Ouverture" && result.is_ok() {
-                if let Some(ws) = state.workspaces.iter().find(|w| w.id == id) {
+            if verb == "Ouverture" && result.is_ok()
+                && let Some(ws) = state.workspaces.iter().find(|w| w.id == id) {
                     let url = format!("http://localhost:{}", ws.port);
                     let opened_app = browser::open_app_mode(&url, &id)
                         .map(|child| {
@@ -480,13 +475,11 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                             true
                         })
                         .unwrap_or(false);
-                    if !opened_app {
-                        if let Err(err) = browser::open_url(&url) {
+                    if !opened_app
+                        && let Err(err) = browser::open_url(&url) {
                             state.notify(format!("Ouverture de n8n impossible : {err}"), true);
                         }
-                    }
                 }
-            }
 
             match result {
                 Ok(()) => {
@@ -522,7 +515,7 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             }
         }
         Message::CreateFinished(result) => {
-            match result {
+            match *result {
                 Ok(workspace) => {
                     // La carte fraîchement créée passe en mode édition du nom.
                     state.workspaces_screen.renaming = Some(workspace.id.clone());
@@ -564,7 +557,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
             state.workspaces_screen.busy.insert(id.clone());
             return workspace_op(state, id, "Suppression", |manager, id| {
-                manager.delete(id).map_err(|e| WorkspaceOpError::Other(e))
+                manager.delete(id).map_err(WorkspaceOpError::Other)
             });
         }
         WorkspaceMessage::RequestDelete(_id) => {
@@ -573,27 +566,22 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
         }
         WorkspaceMessage::UndoWorkspaceOp => {
             // Annuler la dernière opération réversible (ex. redémarrer après un arrêt).
-            if let Some((action, id, _)) = state.workspaces_screen.last_reversible_op.take() {
-                match action {
-                    WorkspaceAction::Stop => {
-                        state.workspaces_screen.busy.insert(id.clone());
-                        return open_workspace(state, id);
-                    }
-                    _ => {}
+            if let Some((action, id, _)) = state.workspaces_screen.last_reversible_op.take()
+                && action == WorkspaceAction::Stop {
+                    state.workspaces_screen.busy.insert(id.clone());
+                    return open_workspace(state, id);
                 }
-            }
             return iced::Task::none();
         }
         WorkspaceMessage::CardClicked(id) => {
             // Double-clic sur une carte : lancer le workspace.
             let now = Instant::now();
-            if let Some((last_id, last_time)) = &state.last_card_click {
-                if last_id == &id && now.duration_since(*last_time) <= Duration::from_millis(300) {
+            if let Some((last_id, last_time)) = &state.last_card_click
+                && last_id == &id && now.duration_since(*last_time) <= Duration::from_millis(300) {
                     state.last_card_click = None;
                     state.last_click = None; // évite un faux double-clic espace vide
                     return open_workspace(state, id);
                 }
-            }
             state.last_card_click = Some((id.clone(), now));
             state.last_click = None; // un clic sur une carte n'est pas un clic espace vide
         }
@@ -607,7 +595,7 @@ fn open_workspace(state: &LauncherState, id: String) -> iced::Task<Message> {
         manager
             .ensure_running(id)
             .map(|_reachable| ())
-            .map_err(|e| WorkspaceOpError::Other(e))
+            .map_err(WorkspaceOpError::Other)
     })
 }
 
@@ -662,6 +650,7 @@ pub fn status_line(state: &LauncherState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::tasks::{directory_name, unique_dir};
     use crate::core::models::AppConfig;
 
     #[test]
@@ -687,8 +676,10 @@ mod tests {
 
     #[test]
     fn test_status_line_counts_running() {
-        let mut state = LauncherState::default();
-        state.status = "2 workspace(s)".to_string();
+        let mut state = LauncherState {
+            status: "2 workspace(s)".to_string(),
+            ..Default::default()
+        };
         state.workspaces.push(Workspace {
             state: WorkspaceState::RUNNING,
             ..Default::default()
@@ -707,8 +698,7 @@ mod tests {
     #[test]
     fn test_view_builds_for_every_screen() {
         for screen in [Screen::Workspaces, Screen::Journal, Screen::Settings] {
-            let mut state = LauncherState::default();
-            state.screen = screen;
+            let state = LauncherState { screen, ..Default::default() };
             let _ = view(&state);
         }
     }

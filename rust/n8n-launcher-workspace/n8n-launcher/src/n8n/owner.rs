@@ -91,8 +91,8 @@ pub fn wait_for_n8n(
 
 /// Hache un mot de passe propriétaire avec bcrypt.
 pub fn hash_owner_password(password: &str) -> String {
-    let hashed = bcrypt::hash(password, bcrypt::DEFAULT_COST).expect("bcrypt hash failed");
-    hashed
+    
+    bcrypt::hash(password, bcrypt::DEFAULT_COST).expect("bcrypt hash failed")
 }
 
 /// Bootstrap du compte propriétaire n8n et création d'une clé API launcher.

@@ -84,16 +84,13 @@ where
     // Non-blocking acquire; if it fails, still proceed (best effort).
     let _ = lock.acquire(false, false);
     let result = f();
-    let _ = lock.release();
+    lock.release();
     result
 }
 
 /// Return True if *path* is inside a git repository.
 pub fn git_is_repo(path: &Path) -> bool {
-    match run_git_no_check(&["rev-parse", "--git-dir"], path, 30) {
-        Ok(_) => true, // rev-parse returns 0 even with empty output on success
-        Err(_) => false,
-    }
+    run_git_no_check(&["rev-parse", "--git-dir"], path, 30).is_ok()
 }
 
 /// Probe a repository's display-relevant state.
@@ -222,11 +219,10 @@ pub fn git_has_unpushed_commits(path: &Path) -> bool {
 /// Return an env dict making git authenticate with *key_path* over SSH.
 pub fn git_ssh_env(key_path: &str, port: Option<u16>) -> std::collections::HashMap<String, String> {
     let mut command = "ssh -o IdentitiesOnly=yes".to_string();
-    if let Some(p) = port {
-        if p != 22 {
+    if let Some(p) = port
+        && p != 22 {
             command.push_str(&format!(" -p {p}"));
         }
-    }
     command.push_str(&format!(
         " -i {key_path} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
     ));
@@ -347,10 +343,7 @@ pub fn git_has_remote(path: &Path) -> bool {
 
 /// Make *branch* the active branch, creating it when needed.
 pub fn ensure_workspace_branch(path: &Path, branch: &str) -> Option<String> {
-    let current = match git_current_branch(path) {
-        Some(c) => c,
-        None => return None,
-    };
+    let current = git_current_branch(path)?;
     if current.is_empty() {
         return None;
     }
@@ -367,7 +360,7 @@ pub fn ensure_workspace_branch(path: &Path, branch: &str) -> Option<String> {
     // Create new branch
     let _ = run_git(&["checkout", "-b", branch], path, true, 30);
     if git_has_remote(path) {
-        let _ = git_push(path);
+        git_push(path);
     }
     Some(branch.to_string())
 }

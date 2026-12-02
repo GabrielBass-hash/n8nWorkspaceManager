@@ -4,7 +4,6 @@
 /// Ce contrat est partagé avec le script ``deploy.py`` généré pour le déploiement
 /// distant : le même ordre et les mêmes valeurs doivent être utilisés des deux
 /// côtés, sinon n8n rejette la création de la clé API.
-
 pub const REQUIRED_WORKFLOW_SCOPES: &[&str] = &[
     "workflow:list",
     "workflow:read",

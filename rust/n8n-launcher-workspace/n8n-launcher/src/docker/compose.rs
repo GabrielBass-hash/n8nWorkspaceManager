@@ -255,7 +255,7 @@ mod tests {
     fn test_workspace_defaults_used() {
         let ws = test_workspace();
         assert_eq!(ws.n8n_version, "2.40.0");
-        assert!(ws.git.enabled == false);
+        assert!(!ws.git.enabled);
         assert_eq!(ws.state, WorkspaceState::STOPPED);
     }
 }

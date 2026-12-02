@@ -18,8 +18,7 @@ impl From<reqwest::Error> for GitHubError {
 
 /// Réduit un chemin ``.github/workflows/x.yml`` à son nom de fichier bare.
 pub fn workflow_name(workflow_file: &str) -> String {
-    workflow_file
-        .rsplitn(2, '/')
+    workflow_file.rsplit('/')
         .next()
         .unwrap_or(workflow_file)
         .to_string()
@@ -98,7 +97,7 @@ impl GitHubClient {
         if let Some(b) = body {
             req = req.json(b);
         }
-        let response: Response = req.send().map_err(|e| GitHubError::from(e))?;
+        let response: Response = req.send().map_err(GitHubError::from)?;
 
         let status = response.status();
         if !status.is_success() {
@@ -134,7 +133,7 @@ impl GitHubClient {
             .request(method.parse::<reqwest::Method>().unwrap(), &url)
             .headers(self.headers())
             .send()
-            .map_err(|e| GitHubError::from(e))?;
+            .map_err(GitHubError::from)?;
 
         let status = response.status();
         if !status.is_success() {
@@ -144,7 +143,7 @@ impl GitHubClient {
             });
         }
 
-        response.text().map_err(|e| GitHubError::from(e))
+        response.text().map_err(GitHubError::from)
     }
 
     /// Requête dont le succès ne transporte pas de body (dispatch, patch).
@@ -155,7 +154,7 @@ impl GitHubClient {
             .request(method.parse::<reqwest::Method>().unwrap(), &url)
             .headers(self.headers())
             .send()
-            .map_err(|e| GitHubError::from(e))?;
+            .map_err(GitHubError::from)?;
 
         let status = response.status();
         if !(status.is_success() || status.as_u16() == 202 || status.as_u16() == 204) {
@@ -330,11 +329,10 @@ pub fn dispatch_workflow(
 ) -> Result<(), GitHubError> {
     let workflow_id = urlencoding::encode(&workflow_name(workflow_file)).to_string();
     let mut payload = serde_json::json!({"ref": ref_});
-    if let Some(inputs) = inputs {
-        if let Some(obj) = payload.as_object_mut() {
+    if let Some(inputs) = inputs
+        && let Some(obj) = payload.as_object_mut() {
             obj.insert("inputs".to_string(), inputs.clone());
         }
-    }
     let _: Value = client.request_json(
         "POST",
         &format!(

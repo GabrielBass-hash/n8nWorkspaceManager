@@ -63,7 +63,7 @@ fn main() -> ExitCode {
     let docker = Arc::new(DockerManager::new(&resolve_docker_command()));
 
     // Install signal handlers for graceful shutdown.
-    let _signal_guard = n8n_launcher::app::install_signal_handlers(&store, &docker);
+    n8n_launcher::app::install_signal_handlers(&store, &docker);
 
     let result = (|| -> Result<(), anyhow::Error> {
         match store.load() {
@@ -113,8 +113,8 @@ fn main() -> ExitCode {
     })();
 
     // Ordered shutdown — bracketed like the Python `main()` finally block.
-    let _ = n8n_launcher::app::close_session(&*store, &*docker, started, monitor.as_deref());
-    let _ = instance_lock.release();
+    let _ = n8n_launcher::app::close_session(&store, &docker, started, monitor.as_deref());
+    instance_lock.release();
     if let Some(m) = monitor {
         let _ = m.close();
     }

@@ -42,7 +42,7 @@ const BUSY_TIMEOUT_MS: u32 = 10_000;
 ///   - écriture : `None` est stocké sous `""` (la colonne `value` est `NOT NULL`,
 ///     jamais de SQL NULL) ;
 ///   - lecture  : `""` est relu comme `None` (voir `ConfigStore::read`).
-/// Ainsi un token effacé ne revient jamais comme `Some("")`.
+///     Ainsi un token effacé ne revient jamais comme `Some("")`.
 fn store_meta(config: &AppConfig) -> Vec<(String, String)> {
     vec![
         ("owner_email".to_string(), config.owner_email.clone()),
@@ -240,7 +240,7 @@ impl ConfigStore {
         for (key, value) in store_meta(config) {
             conn.execute(
                 "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                &[&key, &value],
+                [&key, &value],
             )?;
         }
 
@@ -248,20 +248,20 @@ impl ConfigStore {
             if previous.get(workspace_id) != Some(data) {
                 conn.execute(
                     "INSERT INTO workspaces(id, data) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
-                    &[workspace_id, data],
+                    [workspace_id, data],
                 )?;
             }
         }
 
         for workspace_id in previous.keys() {
             if !current.contains_key(workspace_id) {
-                conn.execute("DELETE FROM workspaces WHERE id = ?", &[workspace_id])?;
+                conn.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
             }
         }
 
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            &[&SCHEMA_VERSION.to_string()],
+            [&SCHEMA_VERSION.to_string()],
         )?;
 
         Ok(())

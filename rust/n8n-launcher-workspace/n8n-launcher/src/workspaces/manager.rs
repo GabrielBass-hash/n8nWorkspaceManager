@@ -204,11 +204,16 @@ pub trait WorkspaceObserver: Send + Sync {
     fn workspace_changed(&self, _workspace: Workspace) {}
 }
 
+/// Un observateur enregistré et son identifiant d'abonnement.
+type ObserverEntry = (Box<dyn WorkspaceObserver>, usize);
+/// Ensemble des observateurs abonnés aux changements d'un workspace.
+type Observers = Arc<Mutex<Vec<ObserverEntry>>>;
+
 /// Central controller for workspace CRUD and the start/stop lifecycle.
 pub struct WorkspaceManager {
     store: Arc<ConfigStore>,
     docker: Arc<DockerManager>,
-    observers: Arc<Mutex<Vec<(Box<dyn WorkspaceObserver>, usize)>>>,
+    observers: Observers,
 }
 
 impl Clone for WorkspaceManager {
@@ -350,11 +355,10 @@ impl WorkspaceManager {
         let updates_clone = updates.clone();
         let res = self.store.mutate(|config: &mut AppConfig| {
             for w in config.workspaces.iter_mut() {
-                if let Some(live) = updates_clone.get(&w.id) {
-                    if *live != w.state {
+                if let Some(live) = updates_clone.get(&w.id)
+                    && *live != w.state {
                         w.state = *live;
                     }
-                }
             }
         });
         if res.is_err() {
@@ -448,8 +452,7 @@ impl WorkspaceManager {
                 config.workspaces.push(ws_clone.clone());
                 Ok(ws_clone.clone())
             })
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e)?;
+            .map_err(|e| e.to_string())??;
 
         self.notify_workspaces_changed();
         Ok(created)
@@ -462,7 +465,7 @@ impl WorkspaceManager {
         workflows_dir: PathBuf,
         port: Option<u16>,
     ) -> Result<Workspace, String> {
-        let port = port.unwrap_or_else(|| 5678);
+        let port = port.unwrap_or(5678);
         let db = DbConfig::new(DbMode::MANAGED);
         let id = uuid::Uuid::new_v4().to_string();
         let ws = Workspace::new(
@@ -511,11 +514,10 @@ impl WorkspaceManager {
                     if let Some(v) = changes.get("name") {
                         w.name = v.clone();
                     }
-                    if let Some(v) = changes.get("port") {
-                        if let Ok(p) = v.parse::<u16>() {
+                    if let Some(v) = changes.get("port")
+                        && let Ok(p) = v.parse::<u16>() {
                             w.port = p;
                         }
-                    }
                     found = Some(w.clone());
                 }
             })
@@ -1030,8 +1032,8 @@ impl WorkspaceManager {
         }
 
         // export workflows (best effort)
-        if workspace.state == WorkspaceState::RUNNING {
-            if let Some(key) = &workspace.api_key {
+        if workspace.state == WorkspaceState::RUNNING
+            && let Some(key) = &workspace.api_key {
                 let base_url = format!("http://localhost:{}", workspace.port);
                 if let Ok(client) = crate::n8n::api::N8nApiClient::new(&base_url, key, 30) {
                     let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
@@ -1042,7 +1044,6 @@ impl WorkspaceManager {
                     );
                 }
             }
-        }
 
         // write remote compose
         let remote_compose = crate::docker::compose::render_remote_compose(workspace);
@@ -1282,8 +1283,8 @@ impl WorkspaceManager {
 
     pub fn _ensure_managed_db_parameters(&self, workspace_id: &str) {
         let _ = self.store.mutate(|config: &mut AppConfig| {
-            if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == workspace_id) {
-                if w.db.mode == DbMode::MANAGED {
+            if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == workspace_id)
+                && w.db.mode == DbMode::MANAGED {
                     if w.db.database_name.is_none() {
                         w.db.database_name =
                             Some(crate::core::models::WORKSPACE_DATA_DB_NAME.to_string());
@@ -1296,7 +1297,6 @@ impl WorkspaceManager {
                         w.db.password = Some(random_hex(16));
                     }
                 }
-            }
         });
     }
 

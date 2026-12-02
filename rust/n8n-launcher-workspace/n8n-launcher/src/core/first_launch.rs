@@ -75,7 +75,7 @@ pub fn run_first_launch(
     // systemd) si nécessaire avant de valider le wizard.
     docker
         .ensure_daemon(Duration::from_secs(120))
-        .map_err(|e| SetupWizardError::DockerNotReady(e))?;
+        .map_err(SetupWizardError::DockerNotReady)?;
     let status = docker.check_available();
     if !status.available {
         return Err(SetupWizardError::DockerNotReady(status.message));

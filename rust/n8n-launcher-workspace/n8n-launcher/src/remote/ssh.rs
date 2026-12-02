@@ -56,13 +56,12 @@ pub fn ssh_run_opts(
         Err(e) => return Err(format!("ssh n'a pas pu être exécuté : {e}")),
     };
 
-    if let Some(input) = stdin {
-        if let Some(mut s) = child.stdin.take() {
+    if let Some(input) = stdin
+        && let Some(mut s) = child.stdin.take() {
             let _ = s.write_all(input.as_bytes());
             let _ = s.flush();
             drop(s);
         }
-    }
 
     // Wait with timeout
     let start = std::time::Instant::now();

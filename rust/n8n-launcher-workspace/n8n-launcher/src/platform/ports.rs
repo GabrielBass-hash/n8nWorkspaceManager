@@ -11,7 +11,7 @@ use std::net::TcpListener;
 pub fn is_port_available(port: u16, host: Option<&str>) -> bool {
     let host = host.unwrap_or("0.0.0.0");
     match (host, port) {
-        (h, p) if h == "0.0.0.0" => TcpListener::bind(("0.0.0.0", p)).is_ok(),
+        ("0.0.0.0", p) => TcpListener::bind(("0.0.0.0", p)).is_ok(),
         (h, p) => TcpListener::bind((h, p)).is_ok(),
     }
 }

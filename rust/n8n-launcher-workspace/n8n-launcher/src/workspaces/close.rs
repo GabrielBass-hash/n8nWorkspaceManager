@@ -8,6 +8,9 @@ use crate::workspaces::manager::WorkspaceManager;
 
 /// Ce que l'appelant veut être demandé, dit et montré pendant la fermeture.
 ///
+/// Décision renvoyée par un hook d'échec : réessayer, abandonner, ou avorter.
+type WorkspaceDecision = Box<dyn Fn(Workspace, String) -> Option<bool>>;
+
 /// Chaque défaut est la réponse silencieuse en mode sans tête : ne rien signaler,
 /// ne rien échouer, continuer. Un appelant qui veut une boîte de dialogue implémente
 /// les deux hooks ``on_*_failed`` ; un appelant qui veut du progrès implémente
@@ -18,10 +21,10 @@ pub struct CloseHooks {
     pub on_progress: Option<Box<dyn Fn(String)>>,
     /// Retourne True pour réessayer l'export, False pour s'arrêter sans synchro,
     /// ni l'un ni l'autre (None) pour avorter toute la fermeture.
-    pub on_sync_failed: Option<Box<dyn Fn(Workspace, String) -> Option<bool>>>,
+    pub on_sync_failed: Option<WorkspaceDecision>,
     /// Retourne True pour réessayer l'arrêt, False pour l'ignorer et continuer,
     /// None pour avorter.
-    pub on_stop_failed: Option<Box<dyn Fn(Workspace, String) -> Option<bool>>>,
+    pub on_stop_failed: Option<WorkspaceDecision>,
     /// Appelé après une synchro validée localement mais non poussée.
     pub on_push_failed: Option<Box<dyn Fn(Workspace)>>,
 }
@@ -95,11 +98,10 @@ impl CloseSequence {
                 return self._after_sync_failed(workspace, rest, "export failed".to_string());
             }
         }
-        if workspace.git_push_failed {
-            if let Some(on_push_failed) = &self.hooks.on_push_failed {
+        if workspace.git_push_failed
+            && let Some(on_push_failed) = &self.hooks.on_push_failed {
                 on_push_failed(workspace.clone());
             }
-        }
         self._stop(workspace, rest)
     }
 

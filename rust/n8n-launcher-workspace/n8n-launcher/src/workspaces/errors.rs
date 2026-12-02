@@ -317,7 +317,6 @@ mod tests {
 
     #[test]
     fn test_into_anyhow() {
-        use std::convert::TryInto;
         let e: WorkspaceOpError = GitError::NotARepo.into();
         let anyhow_err: anyhow::Error = e.into();
         assert!(!anyhow_err.to_string().is_empty());

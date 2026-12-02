@@ -25,7 +25,7 @@ pub enum ButtonKind {
 
 impl ButtonKind {
     /// Fonction de style iced correspondante.
-    pub fn style_fn<'a>(self) -> fn(&Theme, button::Status) -> button::Style {
+    pub fn style_fn(self) -> fn(&Theme, button::Status) -> button::Style {
         match self {
             ButtonKind::Primary => theme::primary_button,
             ButtonKind::Ghost => theme::ghost_button,

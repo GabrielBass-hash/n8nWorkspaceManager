@@ -100,7 +100,7 @@ impl SyncRunner {
 
     /// Retourne True tant que le thread de synchro est vivant.
     pub fn is_running(&self) -> bool {
-        self.thread.as_ref().map_or(false, |t| !t.is_finished())
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
     }
 
     /// Tire chaque workflow distant qui n'est pas encore exporté localement.
@@ -218,9 +218,9 @@ pub fn export_all(
         }
     }
     // clean mirror
-    if let Some(mirror_dir) = mirror {
-        if let Some(live) = &live_mirror {
-            if let Ok(entries) = fs::read_dir(mirror_dir) {
+    if let Some(mirror_dir) = mirror
+        && let Some(live) = &live_mirror
+            && let Ok(entries) = fs::read_dir(mirror_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if !path.is_file() {
@@ -240,8 +240,6 @@ pub fn export_all(
                     let _ = fs::remove_file(&path);
                 }
             }
-        }
-    }
     Ok(SyncReport {
         pulled,
         pushed: 0,

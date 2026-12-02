@@ -102,15 +102,14 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
     .height(Length::Fill);
 
     // Les modales s'empilent HORS du scrollable (sinon contenu comprimé).
-    if state.screen == Screen::Workspaces {
-        if let Some(overlay) = screens::workspaces::overlay(
+    if state.screen == Screen::Workspaces
+        && let Some(overlay) = screens::workspaces::overlay(
             &state.workspaces_screen,
             &state.workspaces,
             pending_delete(state),
         ) {
             return iced::widget::stack![base, overlay].into();
         }
-    }
     base.into()
 }
 

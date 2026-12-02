@@ -255,6 +255,11 @@ impl EventStore {
     }
 
     /// Écrit les événements correspondants sous forme de tableau JSON et retourne le nombre de lignes.
+    ///
+    /// Les six options de filtre sont indépendantes et optionnelles ; les regrouper
+    /// dans une structure supplémentaire n'apporterait pas de valeur ici (un seul
+    /// appelant, et `search_events` les prend déjà en paramètres séparés).
+    #[allow(clippy::too_many_arguments)]
     pub fn export_events(
         &self,
         target: &std::path::Path,
@@ -354,13 +359,12 @@ fn _add_time_filters(
 
 /// Valide une limite optionnelle.
 fn _validate_limit(limit: Option<u32>) -> Result<(), StoreError> {
-    if let Some(limit) = limit {
-        if limit < 1 {
+    if let Some(limit) = limit
+        && limit < 1 {
             return Err(StoreError::String(
                 "limit must be greater than zero".to_string(),
             ));
         }
-    }
     Ok(())
 }
 

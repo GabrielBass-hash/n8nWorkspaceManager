@@ -234,14 +234,13 @@ pub fn download_asset(
         }
     }
     drop(handle);
-    if let Some(expected) = expected_size {
-        if received != expected {
+    if let Some(expected) = expected_size
+        && received != expected {
             let _ = std::fs::remove_file(&temporary);
             return Err(UpdateError(format!(
                 "update download is incomplete: {received}/{expected} bytes"
             )));
         }
-    }
     std::fs::rename(&temporary, dest)
         .map_err(|e| UpdateError(format!("update download failed: {e}")))?;
     Ok(())
@@ -678,7 +677,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&script).unwrap().permissions().mode();
-            assert_eq!(mode & 0o111 != 0, true);
+            assert!(mode & 0o111 != 0);
         }
     }
 
