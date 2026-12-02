@@ -2,7 +2,9 @@
 //! Port de `src/n8n_launcher/n8n/workflows.rs`.
 
 use crate::n8n::api::N8nApiClient;
-use crate::n8n::exports::{EXPORT_NAME_RE, create_payload, export_filename};
+use crate::n8n::exports::{
+    EXPORT_NAME_RE, JSON_RECURSION_LIMIT, create_payload, export_filename, parse_json_limited,
+};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
@@ -291,7 +293,7 @@ pub fn import_all(api: &N8nApiClient, workflows_dir: &PathBuf) -> Result<SyncRep
                 continue;
             }
         };
-        let workflow: Value = match serde_json::from_str(&text) {
+        let workflow: Value = match parse_json_limited(&text, JSON_RECURSION_LIMIT) {
             Ok(v) => v,
             Err(_) => {
                 skipped += 1;
