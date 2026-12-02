@@ -2,12 +2,10 @@
 //! Port de `src/n8n_launcher/workspaces/manager.py`.
 
 use crate::core::config::ConfigStore;
-use crate::core::models::{
-    AppConfig, DbConfig, DbMode, ServerConfig, Workspace, WorkspaceState,
-};
+use crate::core::models::{AppConfig, DbConfig, DbMode, ServerConfig, Workspace, WorkspaceState};
 use crate::core::paths;
 use crate::docker::compose;
-use crate::docker::manager::{compose_project_name, DockerManager};
+use crate::docker::manager::{DockerManager, compose_project_name};
 use crate::workspaces::ci;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -46,7 +44,9 @@ mod tests {
         let docker = DockerManager::new("docker");
         let manager = WorkspaceManager::new(&store, &docker);
         let wdir = tmpdir.path().join("ws1");
-        let ws = manager.create("Mon workspace", wdir.clone(), None, None, None).unwrap();
+        let ws = manager
+            .create("Mon workspace", wdir.clone(), None, None, None)
+            .unwrap();
         assert_eq!(ws.name, "Mon workspace");
         assert_eq!(manager.list().len(), 1);
     }
@@ -127,22 +127,14 @@ mod tests {
         let docker = DockerManager::new("docker");
         let manager = WorkspaceManager::new(&store, &docker);
         // Premier workspace : port 5678 (libre).
-        let w1 = manager.create(
-            "Premier",
-            tmpdir.path().join("ws1"),
-            None,
-            None,
-            None,
-        ).unwrap();
+        let w1 = manager
+            .create("Premier", tmpdir.path().join("ws1"), None, None, None)
+            .unwrap();
         assert_eq!(w1.port, 5678);
         // Second workspace sans port explicite : génération dynamique, doit différer de 5678.
-        let w2 = manager.create(
-            "Second",
-            tmpdir.path().join("ws2"),
-            None,
-            None,
-            None,
-        ).unwrap();
+        let w2 = manager
+            .create("Second", tmpdir.path().join("ws2"), None, None, None)
+            .unwrap();
         assert_ne!(w2.port, 5678);
         assert!(w2.port >= 5678);
     }
@@ -156,6 +148,16 @@ mod tests {
         assert!(manager.github_token().is_none());
         manager.set_github_token(Some("tok".to_string())).unwrap();
         assert_eq!(manager.github_token().as_deref(), Some("tok"));
+
+        // Effacer le token : None est écrit puis relu comme None.
+        manager.set_github_token(None).unwrap();
+        assert!(manager.github_token().is_none());
+        assert_eq!(store.load().unwrap().github_token, None);
+
+        // Une chaîne vide est normalisée comme l'absence de token.
+        manager.set_github_token(Some("".to_string())).unwrap();
+        assert!(manager.github_token().is_none());
+        assert_eq!(store.load().unwrap().github_token, None);
     }
     #[test]
     fn test_enable_disable_ci() {
@@ -164,7 +166,9 @@ mod tests {
         let docker = DockerManager::new("docker");
         let manager = WorkspaceManager::new(&store, &docker);
         let wdir = tmpdir.path().join("ws4");
-        let mut ws = manager.create("ws", wdir.clone(), None, None, None).unwrap();
+        let mut ws = manager
+            .create("ws", wdir.clone(), None, None, None)
+            .unwrap();
         ws.git.enabled = true;
         ws.git.remote_url = Some("https://github.com/user/repo.git".to_string());
         crate::git::manager::git_init(&wdir, Some("https://github.com/user/repo.git"), Some("dev"));
@@ -200,11 +204,16 @@ pub trait WorkspaceObserver: Send + Sync {
     fn workspace_changed(&self, _workspace: Workspace) {}
 }
 
+/// Un observateur enregistré et son identifiant d'abonnement.
+type ObserverEntry = (Box<dyn WorkspaceObserver>, usize);
+/// Ensemble des observateurs abonnés aux changements d'un workspace.
+type Observers = Arc<Mutex<Vec<ObserverEntry>>>;
+
 /// Central controller for workspace CRUD and the start/stop lifecycle.
 pub struct WorkspaceManager {
     store: Arc<ConfigStore>,
     docker: Arc<DockerManager>,
-    observers: Arc<Mutex<Vec<(Box<dyn WorkspaceObserver>, *const ())>>>,
+    observers: Observers,
 }
 
 impl Clone for WorkspaceManager {
@@ -235,7 +244,7 @@ impl WorkspaceManager {
     }
 
     pub fn add_observer(&self, observer: Box<dyn WorkspaceObserver>) {
-        let ptr = observer.as_ref() as *const dyn WorkspaceObserver as *const ();
+        let ptr = observer.as_ref() as *const dyn WorkspaceObserver as *const () as usize;
         let mut obs = self.observers.lock().unwrap();
         if !obs.iter().any(|(_, p)| *p == ptr) {
             obs.push((observer, ptr));
@@ -243,7 +252,7 @@ impl WorkspaceManager {
     }
 
     pub fn remove_observer(&self, observer: &dyn WorkspaceObserver) {
-        let ptr = observer as *const dyn WorkspaceObserver as *const ();
+        let ptr = observer as *const dyn WorkspaceObserver as *const () as usize;
         let mut obs = self.observers.lock().unwrap();
         obs.retain(|(_, p)| *p != ptr);
     }
@@ -269,10 +278,7 @@ impl WorkspaceManager {
     pub fn live_state(&self, workspace: &Workspace) -> WorkspaceState {
         let projects = self.docker.list_project_states().unwrap_or_default();
         let project = compose_project_name(&workspace.id);
-        let n8n_state = projects
-            .get(&project)
-            .and_then(|s| s.get("n8n"))
-            .cloned();
+        let n8n_state = projects.get(&project).and_then(|s| s.get("n8n")).cloned();
         match n8n_state.as_deref() {
             Some("running") => WorkspaceState::RUNNING,
             Some(s) if ["created", "restarting", "starting", "paused"].contains(&s) => {
@@ -322,15 +328,15 @@ impl WorkspaceManager {
         let mut updates: std::collections::HashMap<String, WorkspaceState> =
             std::collections::HashMap::new();
         for w in &config.workspaces {
-            let live = if !paths::compose_file(&w.id).map(|p| p.exists()).unwrap_or(false) {
+            let live = if !paths::compose_file(&w.id)
+                .map(|p| p.exists())
+                .unwrap_or(false)
+            {
                 WorkspaceState::STOPPED
             } else {
                 // compute
                 let project = compose_project_name(&w.id);
-                let n8n_state = projects
-                    .get(&project)
-                    .and_then(|s| s.get("n8n"))
-                    .cloned();
+                let n8n_state = projects.get(&project).and_then(|s| s.get("n8n")).cloned();
                 match n8n_state.as_deref() {
                     Some("running") => WorkspaceState::RUNNING,
                     Some(s) if ["created", "restarting", "starting", "paused"].contains(&s) => {
@@ -349,11 +355,10 @@ impl WorkspaceManager {
         let updates_clone = updates.clone();
         let res = self.store.mutate(|config: &mut AppConfig| {
             for w in config.workspaces.iter_mut() {
-                if let Some(live) = updates_clone.get(&w.id) {
-                    if *live != w.state {
+                if let Some(live) = updates_clone.get(&w.id)
+                    && *live != w.state {
                         w.state = *live;
                     }
-                }
             }
         });
         if res.is_err() {
@@ -379,8 +384,12 @@ impl WorkspaceManager {
                 if d.mode == DbMode::MANAGED {
                     DbConfig {
                         mode: DbMode::MANAGED,
-                        database_name: d.database_name.or(Some(crate::core::models::WORKSPACE_DATA_DB_NAME.to_string())),
-                        username: d.username.or(Some(crate::core::models::WORKSPACE_DATA_DB_USER.to_string())),
+                        database_name: d.database_name.or(Some(
+                            crate::core::models::WORKSPACE_DATA_DB_NAME.to_string(),
+                        )),
+                        username: d.username.or(Some(
+                            crate::core::models::WORKSPACE_DATA_DB_USER.to_string(),
+                        )),
                         password: d.password.or_else(|| Some(random_hex(16))),
                     }
                 } else {
@@ -391,7 +400,9 @@ impl WorkspaceManager {
                 if crate::database::layout::has_db_layout(&workflows_dir) {
                     DbConfig {
                         mode: DbMode::MANAGED,
-                        database_name: Some(crate::core::models::WORKSPACE_DATA_DB_NAME.to_string()),
+                        database_name: Some(
+                            crate::core::models::WORKSPACE_DATA_DB_NAME.to_string(),
+                        ),
                         username: Some(crate::core::models::WORKSPACE_DATA_DB_USER.to_string()),
                         password: Some(random_hex(16)),
                     }
@@ -441,8 +452,7 @@ impl WorkspaceManager {
                 config.workspaces.push(ws_clone.clone());
                 Ok(ws_clone.clone())
             })
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e)?;
+            .map_err(|e| e.to_string())??;
 
         self.notify_workspaces_changed();
         Ok(created)
@@ -455,10 +465,16 @@ impl WorkspaceManager {
         workflows_dir: PathBuf,
         port: Option<u16>,
     ) -> Result<Workspace, String> {
-        let port = port.unwrap_or_else(|| 5678);
+        let port = port.unwrap_or(5678);
         let db = DbConfig::new(DbMode::MANAGED);
         let id = uuid::Uuid::new_v4().to_string();
-        let ws = Workspace::new(id.clone(), name.to_string(), workflows_dir.clone(), port, db);
+        let ws = Workspace::new(
+            id.clone(),
+            name.to_string(),
+            workflows_dir.clone(),
+            port,
+            db,
+        );
 
         let _ = std::fs::create_dir_all(&workflows_dir);
         crate::git::manager::git_clone(remote_url, &workflows_dir);
@@ -486,7 +502,11 @@ impl WorkspaceManager {
         Ok(committed)
     }
 
-    pub fn update(&self, workspace_id: &str, changes: &std::collections::HashMap<String, String>) -> Result<Workspace, String> {
+    pub fn update(
+        &self,
+        workspace_id: &str,
+        changes: &std::collections::HashMap<String, String>,
+    ) -> Result<Workspace, String> {
         let mut found: Option<Workspace> = None;
         self.store
             .mutate(|config: &mut AppConfig| {
@@ -494,11 +514,10 @@ impl WorkspaceManager {
                     if let Some(v) = changes.get("name") {
                         w.name = v.clone();
                     }
-                    if let Some(v) = changes.get("port") {
-                        if let Ok(p) = v.parse::<u16>() {
+                    if let Some(v) = changes.get("port")
+                        && let Ok(p) = v.parse::<u16>() {
                             w.port = p;
                         }
-                    }
                     found = Some(w.clone());
                 }
             })
@@ -525,7 +544,10 @@ impl WorkspaceManager {
         let ws = self.find(workspace_id)?;
         let live = self.live_state(&ws);
         if live == WorkspaceState::RUNNING {
-            return Ok(Reachable { workspace: ws, started: false });
+            return Ok(Reachable {
+                workspace: ws,
+                started: false,
+            });
         }
         let started_ws = self.start(workspace_id)?;
         Ok(Reachable {
@@ -598,7 +620,8 @@ impl WorkspaceManager {
 
         // import workflows (best effort) — pipelines dir + root, like Python
         if let Some(key) = &api_key {
-            let client = crate::n8n::api::N8nApiClient::new(&base_url, key, 30).map_err(|e| e.to_string())?;
+            let client = crate::n8n::api::N8nApiClient::new(&base_url, key, 30)
+                .map_err(|e| e.to_string())?;
             let pipelines_dir = ws.workflows_dir.join("n8nPipelines");
             let _ = std::fs::create_dir_all(&pipelines_dir);
             let _ = crate::n8n::workflows::import_all(&client, &pipelines_dir);
@@ -615,9 +638,14 @@ impl WorkspaceManager {
         if let Ok(ws) = self.find(workspace_id) {
             if let Some(key) = &ws.api_key {
                 let base_url = format!("http://localhost:{}", ws.port);
-                let client = crate::n8n::api::N8nApiClient::new(&base_url, key, 30).map_err(|e| e.to_string())?;
+                let client = crate::n8n::api::N8nApiClient::new(&base_url, key, 30)
+                    .map_err(|e| e.to_string())?;
                 let pipelines_dir = ws.workflows_dir.join("n8nPipelines");
-                let _ = crate::n8n::workflows::export_all(&client, &pipelines_dir, Some(&ws.workflows_dir));
+                let _ = crate::n8n::workflows::export_all(
+                    &client,
+                    &pipelines_dir,
+                    Some(&ws.workflows_dir),
+                );
             }
             let _ = self.sync_git(&ws, true);
         }
@@ -627,7 +655,9 @@ impl WorkspaceManager {
     pub fn stop(&self, workspace_id: &str) -> Result<Workspace, String> {
         let ws = self.find(workspace_id)?;
         self.set_state(&ws.id, WorkspaceState::STOPPING)?;
-        let compose_path_str = paths::compose_file(&ws.id).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        let compose_path_str = paths::compose_file(&ws.id)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
         let _ = self.docker.down(&ws.id, &compose_path_str, true);
         let updated = self.set_state(&ws.id, WorkspaceState::STOPPED)?;
         self.notify_workspace_changed(&updated);
@@ -643,7 +673,12 @@ impl WorkspaceManager {
         self.sync_git(&ws, push)
     }
 
-    pub fn _commit_and_push(&self, workspace: &Workspace, message: &str, push: bool) -> Result<bool, String> {
+    pub fn _commit_and_push(
+        &self,
+        workspace: &Workspace,
+        message: &str,
+        push: bool,
+    ) -> Result<bool, String> {
         if !workspace.git.enabled {
             return Ok(false);
         }
@@ -676,7 +711,11 @@ impl WorkspaceManager {
         Ok(())
     }
 
-    pub fn git_init_workspace(&self, workspace: &Workspace, remote_url: Option<&str>) -> Result<(), String> {
+    pub fn git_init_workspace(
+        &self,
+        workspace: &Workspace,
+        remote_url: Option<&str>,
+    ) -> Result<(), String> {
         let dir = &workspace.workflows_dir;
         let _ = std::fs::create_dir_all(dir);
         crate::git::manager::git_init(dir, remote_url, Some("dev"));
@@ -736,7 +775,11 @@ impl WorkspaceManager {
         Ok(updated)
     }
 
-    pub fn configure_git(&self, workspace: &Workspace, remote_url: Option<String>) -> Result<(), String> {
+    pub fn configure_git(
+        &self,
+        workspace: &Workspace,
+        remote_url: Option<String>,
+    ) -> Result<(), String> {
         let id = workspace.id.clone();
         let url = remote_url.clone();
         self.store
@@ -755,16 +798,27 @@ impl WorkspaceManager {
 
     pub fn enable_ci(&self, workspace: &Workspace) -> Result<Workspace, String> {
         if !workspace.git.enabled || !crate::git::manager::git_is_repo(&workspace.workflows_dir) {
-            return Err("Les tests GitHub Actions nécessitent un dépôt Git (configurez Git d'abord).".to_string());
+            return Err(
+                "Les tests GitHub Actions nécessitent un dépôt Git (configurez Git d'abord)."
+                    .to_string(),
+            );
         }
-        if crate::workspaces::ci::github_repo_path(self.git_remote_url(workspace).as_deref()).is_none() {
+        if crate::workspaces::ci::github_repo_path(self.git_remote_url(workspace).as_deref())
+            .is_none()
+        {
             return Err("Les tests GitHub Actions nécessitent un dépôt distant GitHub (ex. https://github.com/utilisateur/repo.git).".to_string());
         }
         self._ensure_workspace_branch(workspace);
         let files = crate::workspaces::ci::render_harness(&workspace.n8n_version);
         let selection = crate::workspaces::ci::selection_path(&workspace.workflows_dir);
         for (rel, content) in &files {
-            if rel == &format!("{}/{}", crate::workspaces::ci::CI_DIR, crate::workspaces::ci::SELECTION_FILE) {
+            if rel
+                == &format!(
+                    "{}/{}",
+                    crate::workspaces::ci::CI_DIR,
+                    crate::workspaces::ci::SELECTION_FILE
+                )
+            {
                 if !selection.exists() {
                     if let Some(parent) = selection.parent() {
                         let _ = std::fs::create_dir_all(parent);
@@ -788,14 +842,20 @@ impl WorkspaceManager {
             })
             .map_err(|e| e.to_string())?;
         let updated = self.find(&id)?;
-        let _ = self._commit_and_push(&updated, "n8n-launcher: activer les tests GitHub Actions", true);
+        let _ = self._commit_and_push(
+            &updated,
+            "n8n-launcher: activer les tests GitHub Actions",
+            true,
+        );
         self._ensure_ci_default_branch(&updated);
         self.notify_workspace_changed(&updated);
         Ok(updated)
     }
 
     fn _ensure_ci_default_branch(&self, workspace: &Workspace) {
-        let repo_path = match crate::workspaces::ci::github_repo_path(self.git_remote_url(workspace).as_deref()) {
+        let repo_path = match crate::workspaces::ci::github_repo_path(
+            self.git_remote_url(workspace).as_deref(),
+        ) {
             Some(p) => p,
             None => return,
         };
@@ -825,7 +885,11 @@ impl WorkspaceManager {
         Ok(updated)
     }
 
-    pub fn set_ci_credentials(&self, workspace: &Workspace, creds: Vec<serde_json::Value>) -> Result<Workspace, String> {
+    pub fn set_ci_credentials(
+        &self,
+        workspace: &Workspace,
+        creds: Vec<serde_json::Value>,
+    ) -> Result<Workspace, String> {
         let id = workspace.id.clone();
         let creds_clone = creds.clone();
         self.store
@@ -840,11 +904,19 @@ impl WorkspaceManager {
         Ok(updated)
     }
 
-    pub fn save_ci_selection(&self, workspace: &Workspace, selected: &std::collections::HashSet<String>) {
+    pub fn save_ci_selection(
+        &self,
+        workspace: &Workspace,
+        selected: &std::collections::HashSet<String>,
+    ) {
         ci::write_selection(&workspace.workflows_dir, selected);
     }
 
-    pub fn ci_credentials_payload(&self, _workspace: &Workspace, selected: Vec<serde_json::Value>) -> String {
+    pub fn ci_credentials_payload(
+        &self,
+        _workspace: &Workspace,
+        selected: Vec<serde_json::Value>,
+    ) -> String {
         // delegate to ci? Python builds a JSON string. Minimal: serialize.
         serde_json::to_string(&selected).unwrap_or_default()
     }
@@ -857,15 +929,22 @@ impl WorkspaceManager {
         crate::git::manager::ensure_workspace_branch(dir, "dev")
     }
 
-    pub fn install_server(&self, workspace: &Workspace, server: &ServerConfig) -> Result<Workspace, String> {
+    pub fn install_server(
+        &self,
+        workspace: &Workspace,
+        server: &ServerConfig,
+    ) -> Result<Workspace, String> {
         // Probe the server first, like the Python flow (best effort).
         let _ = crate::remote::ssh::test_connection(server);
         let id = workspace.id.clone();
         let base = crate::remote::deploy::resolve_base(server, Some(&id));
         let bare = crate::remote::deploy::bare_dir(server, Some(&id));
         // Create the bare repository (idempotent).
-        crate::remote::ssh::ssh_run(server, &format!("git init --bare {}", crate::remote::ssh::sh_quote(&bare)))
-            .map_err(|e| e.to_string())?;
+        crate::remote::ssh::ssh_run(
+            server,
+            &format!("git init --bare {}", crate::remote::ssh::sh_quote(&bare)),
+        )
+        .map_err(|e| e.to_string())?;
         crate::remote::ssh::mkdir_remote(server, &base, true).map_err(|e| e.to_string())?;
         crate::remote::ssh::write_remote_file(
             server,
@@ -898,11 +977,20 @@ impl WorkspaceManager {
         // Wire the local git remote.
         if workspace.git.enabled && crate::git::manager::git_is_repo(&workspace.workflows_dir) {
             let remote_url = crate::remote::deploy::server_remote_url(server, Some(&id));
-            let current_url = crate::git::manager::git_remote_url(&workspace.workflows_dir, Some("server"));
+            let current_url =
+                crate::git::manager::git_remote_url(&workspace.workflows_dir, Some("server"));
             if current_url.is_none() {
-                crate::git::manager::git_add_remote(&workspace.workflows_dir, "server", &remote_url);
+                crate::git::manager::git_add_remote(
+                    &workspace.workflows_dir,
+                    "server",
+                    &remote_url,
+                );
             } else if current_url.as_deref() != Some(&remote_url) {
-                crate::git::manager::git_set_remote_url(&workspace.workflows_dir, "server", &remote_url);
+                crate::git::manager::git_set_remote_url(
+                    &workspace.workflows_dir,
+                    "server",
+                    &remote_url,
+                );
             }
         }
 
@@ -928,25 +1016,34 @@ impl WorkspaceManager {
     pub fn publish(&self, workspace: &Workspace) -> Result<(), String> {
         let server = workspace.server.clone();
         if !server.enabled {
-            return Err("Aucun serveur configuré pour ce workspace : configurez-le avant de publier.".to_string());
+            return Err(
+                "Aucun serveur configuré pour ce workspace : configurez-le avant de publier."
+                    .to_string(),
+            );
         }
         if !crate::git::manager::git_is_repo(&workspace.workflows_dir) {
             return Err("La publication nécessite un dépôt Git configuré.".to_string());
         }
         if workspace.api_key.is_none() {
-            return Err("Le workspace doit avoir été démarré une fois pour exporter ses credentials.".to_string());
+            return Err(
+                "Le workspace doit avoir été démarré une fois pour exporter ses credentials."
+                    .to_string(),
+            );
         }
 
         // export workflows (best effort)
-        if workspace.state == WorkspaceState::RUNNING {
-            if let Some(key) = &workspace.api_key {
+        if workspace.state == WorkspaceState::RUNNING
+            && let Some(key) = &workspace.api_key {
                 let base_url = format!("http://localhost:{}", workspace.port);
                 if let Ok(client) = crate::n8n::api::N8nApiClient::new(&base_url, key, 30) {
                     let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
-                    let _ = crate::n8n::workflows::export_all(&client, &pipelines_dir, Some(&workspace.workflows_dir));
+                    let _ = crate::n8n::workflows::export_all(
+                        &client,
+                        &pipelines_dir,
+                        Some(&workspace.workflows_dir),
+                    );
                 }
             }
-        }
 
         // write remote compose
         let remote_compose = crate::docker::compose::render_remote_compose(workspace);
@@ -961,7 +1058,11 @@ impl WorkspaceManager {
             &credentials,
         );
         let secrets_path = self._secrets_remote_path(workspace);
-        let _ = crate::remote::ssh::write_remote_file(&server, &secrets_path, &serde_json::to_string_pretty(&document).unwrap_or_default());
+        let _ = crate::remote::ssh::write_remote_file(
+            &server,
+            &secrets_path,
+            &serde_json::to_string_pretty(&document).unwrap_or_default(),
+        );
         let _ = crate::remote::ssh::chmod_remote(&server, &secrets_path, "600");
 
         // git push dev -> main
@@ -972,7 +1073,8 @@ impl WorkspaceManager {
         };
         // ensure branch
         let _ = crate::git::manager::ensure_workspace_branch(&workspace.workflows_dir, "dev");
-        let branch = crate::git::manager::git_current_branch(&workspace.workflows_dir).unwrap_or_else(|| "dev".to_string());
+        let branch = crate::git::manager::git_current_branch(&workspace.workflows_dir)
+            .unwrap_or_else(|| "dev".to_string());
         let expected_sha = crate::git::manager::git_head(&workspace.workflows_dir);
         let _commit_msg = "n8n-launcher: publication";
         let _ = crate::git::manager::git_commit(&workspace.workflows_dir, _commit_msg);
@@ -990,7 +1092,11 @@ impl WorkspaceManager {
         let (status, marker) = self._poll_deploy(&server, &workspace.id, &expected_sha);
         self._record_server_status(workspace, &status, &marker);
         if status == "error" {
-            let msg = marker.get("error").and_then(|v| v.as_str()).unwrap_or("Le déploiement a échoué sur le serveur.").to_string();
+            let msg = marker
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Le déploiement a échoué sur le serveur.")
+                .to_string();
             return Err(msg);
         }
         if status == "timeout" {
@@ -1008,14 +1114,20 @@ impl WorkspaceManager {
         if !server.enabled {
             return "unavailable".to_string();
         }
-        let compose = format!("{}/compose.yml", crate::remote::deploy::checkout_dir(&server, Some(&ws.id)));
+        let compose = format!(
+            "{}/compose.yml",
+            crate::remote::deploy::checkout_dir(&server, Some(&ws.id))
+        );
         let project = format!("n8n-ws-{}", ws.id);
         let _ = timeout;
         // Best-effort: run docker compose ps over SSH
-        match crate::remote::ssh::ssh_run(&server, &format!(
-            "docker compose -f '{}' -p '{}' ps --format json",
-            compose, project
-        )) {
+        match crate::remote::ssh::ssh_run(
+            &server,
+            &format!(
+                "docker compose -f '{}' -p '{}' ps --format json",
+                compose, project
+            ),
+        ) {
             Ok(out) => out,
             Err(e) => e,
         }
@@ -1029,7 +1141,10 @@ impl WorkspaceManager {
         if !server.enabled {
             return String::new();
         }
-        let compose = format!("{}/compose.yml", crate::remote::deploy::checkout_dir(&server, Some(&ws.id)));
+        let compose = format!(
+            "{}/compose.yml",
+            crate::remote::deploy::checkout_dir(&server, Some(&ws.id))
+        );
         let project = format!("n8n-ws-{}", ws.id);
         let cmd = format!(
             "docker compose -f '{}' -p '{}' logs --no-color --tail {} n8n",
@@ -1055,7 +1170,10 @@ impl WorkspaceManager {
     }
 
     pub fn _secrets_remote_path(&self, workspace: &Workspace) -> String {
-        format!("{}/secrets.json", crate::remote::deploy::resolve_base(&workspace.server, Some(&workspace.id)))
+        format!(
+            "{}/secrets.json",
+            crate::remote::deploy::resolve_base(&workspace.server, Some(&workspace.id))
+        )
     }
 
     pub fn _managed_db_config() -> DbConfig {
@@ -1073,7 +1191,11 @@ impl WorkspaceManager {
     }
 
     pub fn _find(&self, config: &AppConfig, workspace_id: &str) -> Option<Workspace> {
-        config.workspaces.iter().find(|w| w.id == workspace_id).cloned()
+        config
+            .workspaces
+            .iter()
+            .find(|w| w.id == workspace_id)
+            .cloned()
     }
 
     pub fn find(&self, workspace_id: &str) -> Result<Workspace, String> {
@@ -1111,10 +1233,12 @@ impl WorkspaceManager {
         let base_url = format!("http://localhost:{}", workspace.port);
         // try configure; on 401/403 rotate
         let needs_rotate = match crate::n8n::api::N8nApiClient::new(&base_url, &api_key, 30) {
-            Ok(client) => match crate::database::credentials::configure_db_credential(&client, workspace) {
-                Ok(_) => false,
-                Err(e) => e.contains("401") || e.contains("403"),
-            },
+            Ok(client) => {
+                match crate::database::credentials::configure_db_credential(&client, workspace) {
+                    Ok(_) => false,
+                    Err(e) => e.contains("401") || e.contains("403"),
+                }
+            }
             Err(_) => false,
         };
         if !needs_rotate {
@@ -1129,7 +1253,14 @@ impl WorkspaceManager {
             Ok(s) => s,
             Err(_) => return,
         };
-        let rotated = match setup.bootstrap(&base_url, &config.owner_email, &config.owner_password, "Owner", "Launcher", 30) {
+        let rotated = match setup.bootstrap(
+            &base_url,
+            &config.owner_email,
+            &config.owner_password,
+            "Owner",
+            "Launcher",
+            30,
+        ) {
             Ok(c) => c.api_key,
             Err(_) => return,
         };
@@ -1152,19 +1283,20 @@ impl WorkspaceManager {
 
     pub fn _ensure_managed_db_parameters(&self, workspace_id: &str) {
         let _ = self.store.mutate(|config: &mut AppConfig| {
-            if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == workspace_id) {
-                if w.db.mode == DbMode::MANAGED {
+            if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == workspace_id)
+                && w.db.mode == DbMode::MANAGED {
                     if w.db.database_name.is_none() {
-                        w.db.database_name = Some(crate::core::models::WORKSPACE_DATA_DB_NAME.to_string());
+                        w.db.database_name =
+                            Some(crate::core::models::WORKSPACE_DATA_DB_NAME.to_string());
                     }
                     if w.db.username.is_none() {
-                        w.db.username = Some(crate::core::models::WORKSPACE_DATA_DB_USER.to_string());
+                        w.db.username =
+                            Some(crate::core::models::WORKSPACE_DATA_DB_USER.to_string());
                     }
                     if w.db.password.is_none() {
                         w.db.password = Some(random_hex(16));
                     }
                 }
-            }
         });
     }
 
@@ -1185,7 +1317,8 @@ impl WorkspaceManager {
         if let Ok(client) = crate::n8n::api::N8nApiClient::new(&base_url, &api_key, 30) {
             let runner = crate::n8n::workflows::SyncRunner::new(client.clone(), pipelines_dir);
             let _ = runner.import_all();
-            let root_runner = crate::n8n::workflows::SyncRunner::new(client, workspace.workflows_dir.clone());
+            let root_runner =
+                crate::n8n::workflows::SyncRunner::new(client, workspace.workflows_dir.clone());
             let _ = root_runner.import_all();
         }
     }
@@ -1203,17 +1336,30 @@ impl WorkspaceManager {
         let mut payload = Vec::new();
         if let Ok(items) = client.list_credentials() {
             for item in items {
-                let name = item.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
-                let ctype = item.get("type").and_then(|v| v.as_str()).map(|s| s.to_string());
+                let name = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let ctype = item
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
                 if name.is_none() || ctype.is_none() {
                     continue;
                 }
-                let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let id = item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if id.is_empty() {
                     continue;
                 }
                 if let Ok(detail) = client.get_credential(&id) {
-                    let data = detail.get("data").cloned().unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+                    let data = detail
+                        .get("data")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
                     payload.push(serde_json::json!({
                         "name": name.unwrap(),
                         "type": ctype.unwrap(),
@@ -1240,10 +1386,12 @@ impl WorkspaceManager {
             let cmd = format!("cat {}", crate::remote::ssh::sh_quote(&remote_marker));
             let result = crate::remote::ssh::ssh_run_opts(cfg, &cmd, None, 30, false);
             let stdout = result.unwrap_or_default();
-            let marker: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap_or(serde_json::json!({}));
+            let marker: serde_json::Value =
+                serde_json::from_str(stdout.trim()).unwrap_or(serde_json::json!({}));
             if marker.get("sha").and_then(|v| v.as_str()) != Some(expected_sha) {
                 std::thread::sleep(delay);
-                let ms = (delay.as_millis() as f64 * backoff).min(max_delay.as_millis() as f64) as u64;
+                let ms =
+                    (delay.as_millis() as f64 * backoff).min(max_delay.as_millis() as f64) as u64;
                 delay = std::time::Duration::from_millis(ms);
                 continue;
             }
@@ -1260,16 +1408,28 @@ impl WorkspaceManager {
         ("timeout".to_string(), serde_json::json!({}))
     }
 
-    pub fn _record_server_status(&self, workspace: &Workspace, status: &str, marker: &serde_json::Value) {
+    pub fn _record_server_status(
+        &self,
+        workspace: &Workspace,
+        status: &str,
+        marker: &serde_json::Value,
+    ) {
         let id = workspace.id.clone();
-        let marker_str = if marker.is_null() || marker.as_object().map(|o| o.is_empty()).unwrap_or(true) {
-            None
-        } else {
-            Some(marker.to_string())
-        };
+        let marker_str =
+            if marker.is_null() || marker.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+                None
+            } else {
+                Some(marker.to_string())
+            };
         let error = match status {
             "ok" => None,
-            "error" => Some(marker.get("error").and_then(|v| v.as_str()).unwrap_or("Échec du déploiement.").to_string()),
+            "error" => Some(
+                marker
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Échec du déploiement.")
+                    .to_string(),
+            ),
             _ => Some("Le serveur n'a pas confirmé le déploiement.".to_string()),
         };
         let _ = self.store.mutate(|config: &mut AppConfig| {
@@ -1290,8 +1450,21 @@ impl WorkspaceManager {
     }
 
     pub fn _workspace_db_mode(&self, workspace_id: &str) -> DbMode {
-        self.find(workspace_id).map(|w| w.db.mode).unwrap_or(DbMode::NONE)
+        self.find(workspace_id)
+            .map(|w| w.db.mode)
+            .unwrap_or(DbMode::NONE)
     }
 }
 
+/// Spike REF-1 : WorkspaceManager doit être Send pour pouvoir être déplacé
+/// dans `spawn_blocking` et partagé via `Arc` entre les tâches UI.
+#[cfg(test)]
+mod assert_send_tests {
+    use super::*;
 
+    #[test]
+    fn test_workspace_manager_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<WorkspaceManager>();
+    }
+}

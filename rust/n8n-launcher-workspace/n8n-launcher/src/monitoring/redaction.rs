@@ -31,8 +31,18 @@ lazy_static! {
 }
 
 const SENSITIVE_KEY_PARTS: &[&str] = &[
-    "password", "passwd", "pwd", "secret", "token", "apikey", "accesskey",
-    "privatekey", "clientsecret", "authorization", "credential", "cookie",
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "apikey",
+    "accesskey",
+    "privatekey",
+    "clientsecret",
+    "authorization",
+    "credential",
+    "cookie",
     "passphrase",
 ];
 
@@ -62,9 +72,12 @@ pub fn redact_secrets(value: &Value, replacement: &str) -> Value {
             }
             Value::Object(redacted.into_iter().collect())
         }
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|item| redact_secrets(item, replacement)).collect())
-        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| redact_secrets(item, replacement))
+                .collect(),
+        ),
         Value::String(s) => Value::String(redact_text(s, replacement)),
         Value::Number(n) => Value::Number(n.clone()),
         Value::Bool(b) => Value::Bool(*b),
@@ -75,21 +88,29 @@ pub fn redact_secrets(value: &Value, replacement: &str) -> Value {
 /// Redige les formes de secrètes communes d'une chaîne sans modifier le texte ordinaire.
 fn redact_text(value: &str, replacement: &str) -> String {
     let mut value = value.to_string();
-    value = AUTHORIZATION_RE.replace_all(&value, |caps: &Captures| {
-        format!("{}{}", &caps["prefix"], replacement)
-    }).into_owned();
-    value = ASSIGNMENT_RE.replace_all(&value, |caps: &Captures| {
-        let prefix = &caps["prefix"];
-        if let Some(_quoted) = caps.name("quoted") {
-            format!("{}{}", prefix, replacement)
-        } else {
-            format!("{}{}", prefix, replacement)
-        }
-    }).into_owned();
-    value = BEARER_RE.replace_all(&value, format!("Bearer {replacement}")).into_owned();
-    value = URL_PASSWORD_RE.replace_all(&value, |caps: &Captures| {
-        format!("{}{}{}", &caps["prefix"], replacement, &caps["suffix"])
-    }).into_owned();
+    value = AUTHORIZATION_RE
+        .replace_all(&value, |caps: &Captures| {
+            format!("{}{}", &caps["prefix"], replacement)
+        })
+        .into_owned();
+    value = ASSIGNMENT_RE
+        .replace_all(&value, |caps: &Captures| {
+            let prefix = &caps["prefix"];
+            if let Some(_quoted) = caps.name("quoted") {
+                format!("{}{}", prefix, replacement)
+            } else {
+                format!("{}{}", prefix, replacement)
+            }
+        })
+        .into_owned();
+    value = BEARER_RE
+        .replace_all(&value, format!("Bearer {replacement}"))
+        .into_owned();
+    value = URL_PASSWORD_RE
+        .replace_all(&value, |caps: &Captures| {
+            format!("{}{}{}", &caps["prefix"], replacement, &caps["suffix"])
+        })
+        .into_owned();
     TOKEN_RE.replace_all(&value, replacement).into_owned()
 }
 
@@ -97,7 +118,9 @@ fn redact_text(value: &str, replacement: &str) -> String {
 fn is_sensitive_key(key: &str) -> bool {
     let lowered = key.to_lowercase();
     let normalized = NORMALIZE_KEY_RE.replace_all(&lowered, "");
-    SENSITIVE_KEY_PARTS.iter().any(|part| normalized.contains(part))
+    SENSITIVE_KEY_PARTS
+        .iter()
+        .any(|part| normalized.contains(part))
 }
 
 #[cfg(test)]
@@ -120,7 +143,10 @@ mod tests {
 
     #[test]
     fn test_redact_bearer() {
-        let result = redact_text("Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "***REDACTED***");
+        let result = redact_text(
+            "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "***REDACTED***",
+        );
         assert_eq!(result, "Bearer ***REDACTED***");
     }
 

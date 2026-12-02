@@ -12,13 +12,7 @@ pub fn migrate_files(migrations_dir: &Path) -> Vec<std::path::PathBuf> {
         Ok(entries) => entries
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.path().is_file())
-            .filter(|entry| {
-                entry
-                    .path()
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    == Some("sql")
-            })
+            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("sql"))
             .map(|entry| entry.path())
             .collect(),
         Err(_) => Vec::new(),
@@ -35,11 +29,7 @@ pub fn detect_migrations(workflows_dir: &Path) -> Vec<std::path::PathBuf> {
 /// Return the ``db/schema.sql`` path when it exists, else None.
 pub fn detect_schema(workflows_dir: &Path) -> Option<std::path::PathBuf> {
     let schema = workflows_dir.join("db").join("schema.sql");
-    if schema.is_file() {
-        Some(schema)
-    } else {
-        None
-    }
+    if schema.is_file() { Some(schema) } else { None }
 }
 
 /// Return True when the folder declares a schema or any migration files.

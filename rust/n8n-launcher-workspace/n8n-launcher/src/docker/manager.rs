@@ -25,14 +25,13 @@ pub fn parse_compose_status(raw: &str) -> HashMap<String, String> {
         if line.is_empty() {
             continue;
         }
-        if let Ok(row) = serde_json::from_str::<serde_json::Value>(line) {
-            if let (Some(service), Some(state)) = (
+        if let Ok(row) = serde_json::from_str::<serde_json::Value>(line)
+            && let (Some(service), Some(state)) = (
                 row.get("Service").and_then(|v| v.as_str()),
                 row.get("State").and_then(|v| v.as_str()),
             ) {
                 services.insert(service.to_string(), state.to_string());
             }
-        }
     }
     services
 }
@@ -49,16 +48,14 @@ pub fn parse_container_labels(raw: &serde_json::Value) -> HashMap<String, String
         if text.is_empty() {
             return HashMap::new();
         }
-        if text.starts_with('{') {
-            if let Ok(decoded) = serde_json::from_str::<serde_json::Value>(text) {
-                if let Some(obj) = decoded.as_object() {
+        if text.starts_with('{')
+            && let Ok(decoded) = serde_json::from_str::<serde_json::Value>(text)
+                && let Some(obj) = decoded.as_object() {
                     return obj
                         .iter()
                         .map(|(k, v)| (k.clone(), v.to_string().trim_matches('"').to_string()))
                         .collect();
                 }
-            }
-        }
         let mut labels = HashMap::new();
         for pair in text.split(',') {
             if let Some((key, value)) = pair.split_once('=') {
@@ -100,10 +97,7 @@ pub fn parse_container_states(raw: &str) -> HashMap<String, HashMap<String, Stri
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        projects
-            .entry(project)
-            .or_default()
-            .insert(service, state);
+        projects.entry(project).or_default().insert(service, state);
     }
     projects
 }
@@ -142,14 +136,19 @@ pub struct DockerManager {
 
 impl DockerManager {
     pub fn new(command: &str) -> Self {
-        Self { command: command.to_string() }
+        Self {
+            command: command.to_string(),
+        }
     }
 
     pub fn check_available(&self) -> DockerStatus {
         match Command::new(&self.command).arg("--version").output() {
             Ok(output) if output.status.success() => {
                 let message = String::from_utf8_lossy(&output.stdout).to_string();
-                DockerStatus { available: true, message }
+                DockerStatus {
+                    available: true,
+                    message,
+                }
             }
             _ => DockerStatus {
                 available: false,
@@ -198,7 +197,7 @@ impl DockerManager {
             return Ok(());
         }
         self.start_daemon()?;
-        if wait_for_daemon(&|| self.is_daemon_ready(), timeout, DAEMON_POLL_INTERVAL) {
+        if wait_for_daemon(|| self.is_daemon_ready(), timeout, DAEMON_POLL_INTERVAL) {
             Ok(())
         } else {
             Err(format!(
@@ -207,7 +206,11 @@ impl DockerManager {
         }
     }
 
-    pub fn status(&self, _workspace_id: &str, compose_path: &Path) -> std::io::Result<ComposeStatus> {
+    pub fn status(
+        &self,
+        _workspace_id: &str,
+        compose_path: &Path,
+    ) -> std::io::Result<ComposeStatus> {
         let project = ""; // caller passes project via compose_path dir; simplified
         let _ = project;
         let output = Command::new(&self.command)
@@ -229,7 +232,9 @@ impl DockerManager {
             .args(["config", "--quiet"])
             .output()?;
         if !output.status.success() {
-            return Err(std::io::Error::other(String::from_utf8_lossy(&output.stderr).to_string()));
+            return Err(std::io::Error::other(
+                String::from_utf8_lossy(&output.stderr).to_string(),
+            ));
         }
         Ok(())
     }
@@ -243,18 +248,27 @@ impl DockerManager {
             .arg("-d")
             .output()?;
         if !output.status.success() {
-            return Err(std::io::Error::other(String::from_utf8_lossy(&output.stderr).to_string()));
+            return Err(std::io::Error::other(
+                String::from_utf8_lossy(&output.stderr).to_string(),
+            ));
         }
         Ok(())
     }
 
-    pub fn down(&self, workspace_id: &str, compose_path: &str, _remove_orphans: bool) -> std::io::Result<()> {
+    pub fn down(
+        &self,
+        workspace_id: &str,
+        compose_path: &str,
+        _remove_orphans: bool,
+    ) -> std::io::Result<()> {
         let project = compose_project_name(workspace_id);
         let output = Command::new(&self.command)
             .args(["compose", "-p", &project, "-f", compose_path, "down"])
             .output()?;
         if !output.status.success() {
-            return Err(std::io::Error::other(String::from_utf8_lossy(&output.stderr).to_string()));
+            return Err(std::io::Error::other(
+                String::from_utf8_lossy(&output.stderr).to_string(),
+            ));
         }
         Ok(())
     }
@@ -284,7 +298,18 @@ impl DockerManager {
         let mut child = Command::new(&self.command)
             .args(["compose", "-p", &project, "-f"])
             .arg(compose_path)
-            .args(["exec", "-T", "db", "psql", "-U", user, "-d", database, "-v", "ON_ERROR_STOP=1"])
+            .args([
+                "exec",
+                "-T",
+                "db",
+                "psql",
+                "-U",
+                user,
+                "-d",
+                database,
+                "-v",
+                "ON_ERROR_STOP=1",
+            ])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -360,12 +385,20 @@ mod tests {
     #[test]
     fn test_wait_for_daemon_returns_true_immediately_when_ready() {
         // is_ready vrai -> retour dès le premier tour de boucle, sans sleep.
-        assert!(wait_for_daemon(|| true, Duration::from_secs(30), Duration::from_millis(1)));
+        assert!(wait_for_daemon(
+            || true,
+            Duration::from_secs(30),
+            Duration::from_millis(1)
+        ));
     }
 
     #[test]
     fn test_wait_for_daemon_times_out_when_not_ready() {
         // is_ready faux + timeout nul -> boucle jamais exécutée -> false.
-        assert!(!wait_for_daemon(|| false, Duration::from_millis(0), Duration::from_millis(1)));
+        assert!(!wait_for_daemon(
+            || false,
+            Duration::from_millis(0),
+            Duration::from_millis(1)
+        ));
     }
 }

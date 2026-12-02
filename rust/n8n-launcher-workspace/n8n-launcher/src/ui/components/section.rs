@@ -1,12 +1,15 @@
 //! Composant atomique : section de réglage.
 
-use iced::widget::{column, container, text, Space};
+use iced::widget::{Space, column, container, text};
 use iced::{Element, Length};
 
 use crate::ui::theme::{self, FontSize, Spacing};
 
 /// Bloc titre + contenu sur surface.
-pub fn section<'a, Message: Clone + 'static>(title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
+pub fn section<'a, Message: Clone + 'static>(
+    title: &'a str,
+    body: Element<'a, Message>,
+) -> Element<'a, Message> {
     container(
         column![
             text(title).size(FontSize::LG),

@@ -27,10 +27,10 @@ which = "6"
 libc = "0.2"
 tempfile = "3"
 ctrlc = "3.5"
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "process"] }
 
 # HTTP
-reqwest = { version = "0.12", features = ["json", "blocking"] }
+reqwest = { version = "0.12", features = ["json", "blocking", "cookies"] }
 urlencoding = "2"
 
 # SQLite
@@ -47,6 +47,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 regex = "1"
 lazy_static = "1"
 
+# Résolution des binaires Chromium (chemins Homebrew / Applications).
+glob = "0.3"
+
 [features]
 # The iced shell is the product: a default build must produce a runnable GUI,
 # not a binary that bails with "GUI feature not enabled".
@@ -56,3 +59,7 @@ gui = []
 # Development-only: expose the iced-mcp bridge so an AI agent can inspect and
 # drive the running app. Activated at runtime with `ICED_MCP=1`.
 dev-mcp = ["dep:iced-mcp"]
+
+[dev-dependencies]
+# Serveur mock HTTP pour tester le CookieStore de reqwest dans owner.rs
+wiremock = "0.6"

@@ -34,7 +34,6 @@ fn render_and_validate(dir: &std::path::Path) -> bool {
 fn test_docker_daemon_reachable() {
     if !docker_available() {
         eprintln!("docker daemon not reachable: skipping integration test");
-        return;
     }
 }
 
@@ -75,5 +74,7 @@ fn test_lifecycle_up_down() {
     docker.up(&ws.id, &compose_path).expect("up");
     let states = docker.list_project_states().unwrap_or_default();
     assert!(states.contains_key(&format!("n8n-ws-{}", ws.id)));
-    docker.down(&ws.id, compose_path.to_str().unwrap(), true).expect("down");
+    docker
+        .down(&ws.id, compose_path.to_str().unwrap(), true)
+        .expect("down");
 }

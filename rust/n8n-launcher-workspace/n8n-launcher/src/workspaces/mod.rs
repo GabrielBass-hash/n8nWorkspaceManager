@@ -4,5 +4,6 @@
 pub mod ci;
 pub mod close;
 pub mod dialogs;
+pub mod errors;
 pub mod manager;
 pub mod status;

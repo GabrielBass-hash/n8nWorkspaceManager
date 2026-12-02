@@ -36,11 +36,21 @@ const _APP_KEYS: &[&str] = &["owner_email", "owner_password", "work_dir", "githu
 const SCHEMA_VERSION: i32 = 1;
 const BUSY_TIMEOUT_MS: u32 = 10_000;
 
+/// Sérialise les méta du launcher en paires clé/valeur pour le stockage.
+///
+/// Invariant « "" <=> None » sur `github_token` :
+///   - écriture : `None` est stocké sous `""` (la colonne `value` est `NOT NULL`,
+///     jamais de SQL NULL) ;
+///   - lecture  : `""` est relu comme `None` (voir `ConfigStore::read`).
+///     Ainsi un token effacé ne revient jamais comme `Some("")`.
 fn store_meta(config: &AppConfig) -> Vec<(String, String)> {
     vec![
         ("owner_email".to_string(), config.owner_email.clone()),
         ("owner_password".to_string(), config.owner_password.clone()),
-        ("work_dir".to_string(), config.work_dir.to_string_lossy().to_string()),
+        (
+            "work_dir".to_string(),
+            config.work_dir.to_string_lossy().to_string(),
+        ),
         (
             "github_token".to_string(),
             config.github_token.as_deref().unwrap_or("").to_string(),
@@ -96,6 +106,9 @@ impl ConfigStore {
         let tx = conn.transaction()?;
         self.write(&tx, config)?;
         tx.commit()?;
+        // Les sidecars WAL (-wal / -shm) sont créés par SQLite au commit, avec
+        // l'umask du processus : il faut les restreindre après chaque écriture.
+        restrict_db_files(&self.path)?;
         Ok(())
     }
 
@@ -120,6 +133,7 @@ impl ConfigStore {
         let result = f(&mut config);
         self.write(&tx, &config)?;
         tx.commit()?;
+        restrict_db_files(&self.path)?;
         Ok(result)
     }
 
@@ -150,29 +164,37 @@ impl ConfigStore {
     }
 
     fn read(&self, conn: &rusqlite::Connection) -> Result<AppConfig, ConfigError> {
-        let mut meta_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut meta_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         let mut stmt = conn.prepare("SELECT key, value FROM meta")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (k, v) = row?;
             meta_map.insert(k, v);
         }
 
         if !meta_map.contains_key("owner_email") {
-            return Err(ConfigError::Invalid("Configuration launcher vide ou incomplète".to_string()));
+            return Err(ConfigError::Invalid(
+                "Configuration launcher vide ou incomplète".to_string(),
+            ));
         }
+
+        // Invariant « "" <=> None » sur github_token : une valeur stockée vide
+        // (token effacé) est relue comme None, jamais comme Some("").
+        let github_token = meta_map.get("github_token").filter(|s| !s.is_empty());
 
         let payload = serde_json::json!({
             "owner_email": meta_map.get("owner_email"),
             "owner_password": meta_map.get("owner_password"),
             "work_dir": meta_map.get("work_dir"),
-            "github_token": meta_map.get("github_token"),
+            "github_token": github_token,
             "workspaces": self.read_workspaces(conn)?,
         });
 
-        let config: AppConfig = serde_json::from_value(payload).map_err(|e| {
-            ConfigError::Invalid(format!("Invalid launcher configuration: {e}"))
-        })?;
+        let config: AppConfig = serde_json::from_value(payload)
+            .map_err(|e| ConfigError::Invalid(format!("Invalid launcher configuration: {e}")))?;
         Ok(config)
     }
 
@@ -182,9 +204,10 @@ impl ConfigStore {
         let mut workspaces = Vec::new();
         for row in rows {
             let data = row?;
-            workspaces.push(serde_json::from_str(&data).map_err(|e| {
-                ConfigError::Invalid(format!("Invalid workspace data: {e}"))
-            })?);
+            workspaces.push(
+                serde_json::from_str(&data)
+                    .map_err(|e| ConfigError::Invalid(format!("Invalid workspace data: {e}")))?,
+            );
         }
         Ok(workspaces)
     }
@@ -192,7 +215,9 @@ impl ConfigStore {
     fn write(&self, conn: &rusqlite::Connection, config: &AppConfig) -> Result<(), ConfigError> {
         let previous: std::collections::HashMap<String, String> = {
             let mut stmt = conn.prepare("SELECT id, data FROM workspaces")?;
-            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
             let mut map = std::collections::HashMap::new();
             for row in rows {
                 let (id, data) = row?;
@@ -204,13 +229,18 @@ impl ConfigStore {
         let current: std::collections::HashMap<String, String> = config
             .workspaces
             .iter()
-            .map(|ws| (ws.id.clone(), serde_json::to_string(&ws.to_value()).unwrap()))
+            .map(|ws| {
+                (
+                    ws.id.clone(),
+                    serde_json::to_string(&ws.to_value()).unwrap(),
+                )
+            })
             .collect();
 
         for (key, value) in store_meta(config) {
             conn.execute(
                 "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                &[&key, &value],
+                [&key, &value],
             )?;
         }
 
@@ -218,20 +248,20 @@ impl ConfigStore {
             if previous.get(workspace_id) != Some(data) {
                 conn.execute(
                     "INSERT INTO workspaces(id, data) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
-                    &[workspace_id, data],
+                    [workspace_id, data],
                 )?;
             }
         }
 
         for workspace_id in previous.keys() {
             if !current.contains_key(workspace_id) {
-                conn.execute("DELETE FROM workspaces WHERE id = ?", &[workspace_id])?;
+                conn.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
             }
         }
 
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            &[&SCHEMA_VERSION.to_string()],
+            [&SCHEMA_VERSION.to_string()],
         )?;
 
         Ok(())
@@ -242,13 +272,20 @@ impl ConfigStore {
             .legacy_json
             .as_deref()
             .ok_or_else(|| ConfigError::NotFound)?;
-        let content = std::fs::read_to_string(legacy).map_err(|e| ConfigError::Invalid(e.to_string()))?;
-        let config: AppConfig = serde_json::from_str(&content).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let content =
+            std::fs::read_to_string(legacy).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let config: AppConfig =
+            serde_json::from_str(&content).map_err(|e| ConfigError::Invalid(e.to_string()))?;
         let mut conn = self.connect()?;
         let tx = conn.transaction()?;
         self.write(&tx, &config)?;
         tx.commit()?;
-        tracing::info!("Migrated legacy config {} to SQLite database {}", legacy.display(), self.path.display());
+        restrict_db_files(&self.path)?;
+        tracing::info!(
+            "Migrated legacy config {} to SQLite database {}",
+            legacy.display(),
+            self.path.display()
+        );
         Ok(())
     }
 
@@ -256,7 +293,9 @@ impl ConfigStore {
     pub fn backup_unreadable(&self) -> Result<(), ConfigError> {
         let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
         let file_name = self.path.file_name().unwrap().to_string_lossy();
-        let backup = self.path.with_file_name(format!("{file_name}.corrupt-{timestamp}"));
+        let backup = self
+            .path
+            .with_file_name(format!("{file_name}.corrupt-{timestamp}"));
         std::fs::rename(&self.path, &backup).map_err(|e| {
             tracing::warn!("Configuration illisible : aucune sauvegarde créée ({e})");
             ConfigError::Io(e)
@@ -321,6 +360,9 @@ mod tests {
     use crate::core::models::{DbConfig, DbMode, Workspace};
     use std::path::PathBuf;
 
+    #[cfg(unix)]
+    use libc;
+
     fn test_config_store(tmpdir: &std::path::Path) -> ConfigStore {
         ConfigStore::new(tmpdir.join("launcher.db"))
     }
@@ -341,6 +383,86 @@ mod tests {
         assert_eq!(loaded.owner_email, "owner@example.com");
         assert_eq!(loaded.owner_password, "Password123");
         assert_eq!(loaded.work_dir, tmpdir.path().join("work"));
+    }
+
+    #[test]
+    fn test_github_token_none_stays_none() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = None;
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().github_token, None);
+    }
+
+    #[test]
+    fn test_github_token_empty_string_normalized_on_read() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        // Une écriture directe de "" (chemin legacy) doit être relue comme None.
+        config.github_token = Some("".to_string());
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().github_token, None);
+    }
+
+    #[test]
+    fn test_github_token_value_preserved() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = Some("ghp_x".to_string());
+        store.save(&config).unwrap();
+
+        assert_eq!(store.load().unwrap().github_token.as_deref(), Some("ghp_x"));
+    }
+
+    #[test]
+    fn test_github_token_mutate_to_none() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = Some("tok".to_string());
+        store.save(&config).unwrap();
+
+        store.mutate(|c| c.github_token = None).unwrap();
+        assert_eq!(store.load().unwrap().github_token, None);
+    }
+
+    #[test]
+    fn test_github_token_roundtrip_is_idempotent() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = test_config_store(tmpdir.path());
+        let mut config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        config.github_token = None;
+        store.save(&config).unwrap();
+
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.github_token, None);
+        store.save(&loaded).unwrap();
+        assert_eq!(store.load().unwrap().github_token, None);
     }
 
     #[test]
@@ -372,10 +494,12 @@ mod tests {
             DbConfig::new(DbMode::NONE),
         );
 
-        let result = store.mutate(|config| {
-            config.workspaces.push(workspace.clone());
-            workspace.id.clone()
-        }).unwrap();
+        let result = store
+            .mutate(|config| {
+                config.workspaces.push(workspace.clone());
+                workspace.id.clone()
+            })
+            .unwrap();
 
         assert_eq!(result, "ws-1");
 
@@ -429,5 +553,145 @@ mod tests {
             let mode = meta.permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    fn db_path(tmpdir: &tempfile::TempDir) -> PathBuf {
+        tmpdir.path().join("launcher.db")
+    }
+
+    fn db_sidecars(db: &Path) -> Vec<PathBuf> {
+        vec![
+            db.to_path_buf(),
+            PathBuf::from(format!("{}-wal", db.display())),
+            PathBuf::from(format!("{}-shm", db.display())),
+        ]
+    }
+
+    #[cfg(unix)]
+    fn assert_db_files_0600(db: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        for path in db_sidecars(db) {
+            if path.exists() {
+                let mode = path.metadata().unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "{:?} n'est pas en 0600 (mode {mode:o})", path);
+            }
+        }
+    }
+
+    #[test]
+    fn test_restrict_db_files_on_missing_file_does_not_panic() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let missing = tmpdir.path().join("nonexistent.db");
+        assert!(!missing.exists());
+        // Ne doit pas paniquer sur un fichier (ni des sidecars) absent.
+        let _ = restrict_db_files(&missing);
+    }
+
+    /// Crée les sidecars `-wal` et `-shm` avec des droits permissifs (0o644)
+    /// sous umask 0o000, pour simuler le sidecar que SQLite aurait créé au
+    /// commit avec un umask permissif.
+    #[cfg(unix)]
+    fn create_permissive_sidecars(db: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let old_mask = unsafe { libc::umask(0o000) };
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = PathBuf::from(format!("{}{}", db.display(), suffix));
+            std::fs::write(&sidecar, b"").unwrap();
+            let perms = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(&sidecar, perms).unwrap();
+        }
+        unsafe { libc::umask(old_mask) };
+    }
+
+    #[test]
+    fn test_save_restricts_preexisting_sidecars() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let db = db_path(&tmpdir);
+
+        let store = test_config_store(tmpdir.path());
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+
+        // Simule un -wal / -shm laissé par SQLite avec des droits trop larges.
+        #[cfg(unix)]
+        create_permissive_sidecars(&db);
+
+        // Un second save() doit restreindre les sidecars créés au commit.
+        store.save(&config).unwrap();
+        #[cfg(unix)]
+        assert_db_files_0600(&db);
+    }
+
+    #[test]
+    fn test_mutate_restricts_preexisting_sidecars() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let db = db_path(&tmpdir);
+
+        let store = test_config_store(tmpdir.path());
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+
+        #[cfg(unix)]
+        create_permissive_sidecars(&db);
+
+        let workspace = Workspace::new(
+            "ws-1".to_string(),
+            "Test WS".to_string(),
+            PathBuf::from("/tmp/ws1"),
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        store
+            .mutate(|config| config.workspaces.push(workspace))
+            .unwrap();
+        #[cfg(unix)]
+        assert_db_files_0600(&db);
+    }
+
+    #[test]
+    fn test_save_with_umask_zero_restricts_all_db_files() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let db = db_path(&tmpdir);
+
+        // Premier save : crée les tables (le -wal éventuel est restreint par
+        // l'appel de connect()).
+        let store = test_config_store(tmpdir.path());
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+
+        // Connexion garde-active en WAL avec une lecture, pour que le -wal
+        // créé par le second save() survive à la fermeture de sa connexion.
+        let keepalive = rusqlite::Connection::open(&db).unwrap();
+        keepalive.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+        keepalive
+            .query_row("SELECT count(*) FROM meta", [], |_| Ok(()))
+            .ok();
+
+        #[cfg(unix)]
+        {
+            // umask 0o000 : le -wal créé par le commit du second save()
+            // hériterait de droits larges s'il n'est pas restreint après le
+            // commit (ce qui arrive sur main aujourd'hui).
+            let old_mask = unsafe { libc::umask(0o000) };
+            store.save(&config).unwrap();
+            unsafe { libc::umask(old_mask) };
+        }
+
+        drop(keepalive);
+
+        #[cfg(unix)]
+        assert_db_files_0600(&db);
     }
 }

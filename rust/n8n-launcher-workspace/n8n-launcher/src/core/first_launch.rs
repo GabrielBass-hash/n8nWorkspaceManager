@@ -4,8 +4,8 @@
 use crate::core::config::ConfigStore;
 use crate::core::models::AppConfig;
 use crate::docker::manager::DockerManager;
-use thiserror::Error;
 use std::time::Duration;
+use thiserror::Error;
 
 /// Raised when first-launch setup cannot complete.
 #[derive(Debug, Error)]
@@ -37,7 +37,11 @@ pub fn validate_password(password: &str) -> Result<(), SetupWizardError> {
 }
 
 /// Validate the first-launch inputs and return a new `AppConfig`.
-pub fn build_initial_config(email: &str, password: &str, work_dir: &std::path::Path) -> Result<AppConfig, SetupWizardError> {
+pub fn build_initial_config(
+    email: &str,
+    password: &str,
+    work_dir: &std::path::Path,
+) -> Result<AppConfig, SetupWizardError> {
     if email.trim().is_empty() || !email.contains('@') {
         return Err(SetupWizardError::InvalidInputs(
             "A valid owner email is required".to_string(),
@@ -71,14 +75,14 @@ pub fn run_first_launch(
     // systemd) si nécessaire avant de valider le wizard.
     docker
         .ensure_daemon(Duration::from_secs(120))
-        .map_err(|e| SetupWizardError::DockerNotReady(e))?;
+        .map_err(SetupWizardError::DockerNotReady)?;
     let status = docker.check_available();
     if !status.available {
         return Err(SetupWizardError::DockerNotReady(status.message));
     }
     let config = build_initial_config(email, password, work_dir)?;
-    store.save(&config).map_err(|e| {
-        SetupWizardError::InvalidInputs(format!("Cannot save configuration: {e}"))
-    })?;
+    store
+        .save(&config)
+        .map_err(|e| SetupWizardError::InvalidInputs(format!("Cannot save configuration: {e}")))?;
     Ok(config)
 }

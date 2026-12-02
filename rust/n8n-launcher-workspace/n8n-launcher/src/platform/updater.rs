@@ -58,7 +58,11 @@ pub fn parse_version(text: &str) -> Result<Version, String> {
         .map_err(|_| format!("invalid version string: {text:?}"))?;
     let minor: u64 = parts.get(1).and_then(|p| p.parse().ok()).unwrap_or(0);
     let patch: u64 = parts.get(2).and_then(|p| p.parse().ok()).unwrap_or(0);
-    Ok(Version { major, minor, patch })
+    Ok(Version {
+        major,
+        minor,
+        patch,
+    })
 }
 
 /// Retourne la version compilée du launcher en cours d'exécution.
@@ -190,11 +194,7 @@ pub fn download_asset(
         std::fs::create_dir_all(parent)
             .map_err(|e| UpdateError(format!("update download failed: {e}")))?;
     }
-    let file_name: String = dest
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let file_name: String = dest.file_name().unwrap().to_string_lossy().into_owned();
     let temporary = dest
         .parent()
         .unwrap_or(Path::new(""))
@@ -234,15 +234,15 @@ pub fn download_asset(
         }
     }
     drop(handle);
-    if let Some(expected) = expected_size {
-        if received != expected {
+    if let Some(expected) = expected_size
+        && received != expected {
             let _ = std::fs::remove_file(&temporary);
             return Err(UpdateError(format!(
                 "update download is incomplete: {received}/{expected} bytes"
             )));
         }
-    }
-    std::fs::rename(&temporary, dest).map_err(|e| UpdateError(format!("update download failed: {e}")))?;
+    std::fs::rename(&temporary, dest)
+        .map_err(|e| UpdateError(format!("update download failed: {e}")))?;
     Ok(())
 }
 
@@ -339,19 +339,11 @@ pub fn download_asset_with_session(
 }
 
 /// Alias injectable pour la cible d'installation.
-pub fn install_target_with(
-    executable: &Path,
-    system: &str,
-    frozen: bool,
-) -> Option<PathBuf> {
+pub fn install_target_with(executable: &Path, system: &str, frozen: bool) -> Option<PathBuf> {
     install_target_in(executable, system, frozen)
 }
 /// Alias injectable pour la cible d'installation.
-pub fn install_target_for(
-    executable: &Path,
-    system: &str,
-    frozen: bool,
-) -> Option<PathBuf> {
+pub fn install_target_for(executable: &Path, system: &str, frozen: bool) -> Option<PathBuf> {
     install_target_in(executable, system, frozen)
 }
 
@@ -424,18 +416,24 @@ pub fn installer_script_with_system(
 ) -> Result<PathBuf, UpdateError> {
     let pid = std::process::id();
     let directory = script_dir.map(|p| p.to_path_buf()).unwrap_or_else(|| {
-        crate::core::paths::updates_dir().map(|d| d.join("updates")).unwrap_or_else(|_| std::path::PathBuf::from("~/.local/share/n8n-launcher/updates"))
+        crate::core::paths::updates_dir()
+            .map(|d| d.join("updates"))
+            .unwrap_or_else(|_| std::path::PathBuf::from("~/.local/share/n8n-launcher/updates"))
     });
     let _ = std::fs::create_dir_all(&directory);
     let script = directory.join(installer_script_name(system));
     let content = installer_script_text(asset_path, target, system, pid);
-    std::fs::write(&script, content).map_err(|e| UpdateError(format!("failed to write installer script: {e}")))?;
+    std::fs::write(&script, content)
+        .map_err(|e| UpdateError(format!("failed to write installer script: {e}")))?;
     #[cfg(unix)]
     if !is_windows(system) {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script).map(|m| m.permissions()).map_err(|e| UpdateError(format!("failed to write installer script: {e}")))?;
+        let mut perms = std::fs::metadata(&script)
+            .map(|m| m.permissions())
+            .map_err(|e| UpdateError(format!("failed to write installer script: {e}")))?;
         perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).map_err(|e| UpdateError(format!("failed to chmod installer script: {e}")))?;
+        std::fs::set_permissions(&script, perms)
+            .map_err(|e| UpdateError(format!("failed to chmod installer script: {e}")))?;
     }
     Ok(script)
 }
@@ -456,7 +454,11 @@ pub fn installer_script_text(asset_path: &Path, target: &Path, system: &str, pid
 /// Construit la commande qui lance le script d'aide détaché.
 pub fn installer_command(script: &Path, system: &str) -> Vec<String> {
     if is_windows(system) {
-        vec!["cmd".to_string(), "/c".to_string(), script.to_string_lossy().to_string()]
+        vec![
+            "cmd".to_string(),
+            "/c".to_string(),
+            script.to_string_lossy().to_string(),
+        ]
     } else {
         vec!["/bin/sh".to_string(), script.to_string_lossy().to_string()]
     }
@@ -484,7 +486,9 @@ pub fn spawn_installer(script: &Path, system: &str) -> Result<(), UpdateError> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    cmd.spawn().map(|_| ()).map_err(|e| UpdateError(format!("spawn installer failed: {e}")))
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| UpdateError(format!("spawn installer failed: {e}")))
 }
 
 fn macos_source(asset: &str, target: &str, pid: u32) -> String {
@@ -503,7 +507,8 @@ fn macos_source(asset: &str, target: &str, pid: u32) -> String {
         format!("MNT={mount}"),
         format!("while kill -0 {pid} 2>/dev/null; do sleep 1; done"),
         "mkdir -p \"$MNT\"".to_string(),
-        "hdiutil attach -nobrowse -noautoopen -mountpoint \"$MNT\" \"$DMG\" >/dev/null 2>&1".to_string(),
+        "hdiutil attach -nobrowse -noautoopen -mountpoint \"$MNT\" \"$DMG\" >/dev/null 2>&1"
+            .to_string(),
         "SRC=$(find \"$MNT\" -maxdepth 1 -name '*.app' -print -quit)".to_string(),
         "if [ -n \"$SRC\" ]; then".to_string(),
         "  rm -rf \"$APP\"".to_string(),
@@ -585,19 +590,35 @@ mod tests {
     fn test_parse_version() {
         assert_eq!(
             parse_version("4.0.2").unwrap(),
-            Version { major: 4, minor: 0, patch: 2 }
+            Version {
+                major: 4,
+                minor: 0,
+                patch: 2
+            }
         );
         assert_eq!(
             parse_version("v4.0.2").unwrap(),
-            Version { major: 4, minor: 0, patch: 2 }
+            Version {
+                major: 4,
+                minor: 0,
+                patch: 2
+            }
         );
         assert_eq!(
             parse_version("1").unwrap(),
-            Version { major: 1, minor: 0, patch: 0 }
+            Version {
+                major: 1,
+                minor: 0,
+                patch: 0
+            }
         );
         assert_eq!(
             parse_version("1.2").unwrap(),
-            Version { major: 1, minor: 2, patch: 0 }
+            Version {
+                major: 1,
+                minor: 2,
+                patch: 0
+            }
         );
         assert!(parse_version("invalid").is_err());
         assert!(parse_version("1.2.3.4").is_err());
@@ -607,7 +628,11 @@ mod tests {
     fn test_release_is_newer() {
         let release = Release {
             tag_name: "v2.0.0".to_string(),
-            version: Version { major: 2, minor: 0, patch: 0 },
+            version: Version {
+                major: 2,
+                minor: 0,
+                patch: 0,
+            },
             assets: vec![],
         };
         assert!(release_is_newer(&release, "1.0.0"));
@@ -627,7 +652,10 @@ mod tests {
     fn test_install_target_in_not_frozen_returns_none() {
         let exe = std::path::Path::new("/tmp/n8n-launcher");
         assert!(install_target_in(exe, "Linux", false).is_none());
-        assert_eq!(install_target_in(exe, "Linux", true), Some(exe.to_path_buf()));
+        assert_eq!(
+            install_target_in(exe, "Linux", true),
+            Some(exe.to_path_buf())
+        );
     }
 
     #[test]
@@ -635,7 +663,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let asset = dir.path().join("n8n-launcher.new");
         let target = dir.path().join("n8n-launcher");
-        let script = installer_script_with_system(&asset, &target, Some(dir.path()), "Linux").unwrap();
+        let script =
+            installer_script_with_system(&asset, &target, Some(dir.path()), "Linux").unwrap();
         assert_eq!(
             script.file_name().unwrap().to_string_lossy().to_string(),
             "apply_update.sh"
@@ -648,7 +677,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&script).unwrap().permissions().mode();
-            assert_eq!(mode & 0o111 != 0, true);
+            assert!(mode & 0o111 != 0);
         }
     }
 
@@ -687,7 +716,11 @@ mod tests {
         );
         assert_eq!(
             installer_command(&script, "Windows"),
-            vec!["cmd".to_string(), "/c".to_string(), "/tmp/apply_update.sh".to_string()]
+            vec![
+                "cmd".to_string(),
+                "/c".to_string(),
+                "/tmp/apply_update.sh".to_string()
+            ]
         );
     }
 

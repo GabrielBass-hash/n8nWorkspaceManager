@@ -1,10 +1,10 @@
 //! Per-workspace data-database connection parameters and n8n credentials.
 //! Port de `src/n8n_launcher/database/credentials.py`.
 
+use crate::core::models::Workspace;
 use crate::core::models::{
     DbMode, WORKSPACE_DATA_DB_NAME, WORKSPACE_DATA_DB_PASSWORD, WORKSPACE_DATA_DB_USER,
 };
-use crate::core::models::Workspace;
 use crate::n8n::api::N8nApiClient;
 
 /// Connection parameters for a workspace's managed Postgres service.
@@ -23,9 +23,21 @@ pub fn data_db_target(workspace: &Workspace) -> Option<DatabaseTarget> {
         Some(DatabaseTarget {
             host: "postgres".to_string(),
             port: 5432,
-            database: workspace.db.database_name.clone().unwrap_or_else(|| WORKSPACE_DATA_DB_NAME.to_string()),
-            user: workspace.db.username.clone().unwrap_or_else(|| WORKSPACE_DATA_DB_USER.to_string()),
-            password: workspace.db.password.clone().unwrap_or_else(|| WORKSPACE_DATA_DB_PASSWORD.to_string()),
+            database: workspace
+                .db
+                .database_name
+                .clone()
+                .unwrap_or_else(|| WORKSPACE_DATA_DB_NAME.to_string()),
+            user: workspace
+                .db
+                .username
+                .clone()
+                .unwrap_or_else(|| WORKSPACE_DATA_DB_USER.to_string()),
+            password: workspace
+                .db
+                .password
+                .clone()
+                .unwrap_or_else(|| WORKSPACE_DATA_DB_PASSWORD.to_string()),
         })
     } else {
         None

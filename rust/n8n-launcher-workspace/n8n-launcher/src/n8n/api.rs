@@ -64,14 +64,19 @@ impl N8nApiClient {
         let payload: Value = self._request("GET", "/workflows", None, None, false)?;
         Ok(payload
             .get("data")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.clone())
+            .and_then(|v| v.as_array()).cloned()
             .unwrap_or_default())
     }
 
     /// Retourne l'export complet d'un workflow par son id.
     pub fn get_workflow(&self, workflow_id: &str) -> Result<Value, N8nApiError> {
-        self._request("GET", &format!("/workflows/{workflow_id}"), None, None, false)
+        self._request(
+            "GET",
+            &format!("/workflows/{workflow_id}"),
+            None,
+            None,
+            false,
+        )
     }
 
     /// Crée un workflow à partir d'une charge d'export.
@@ -80,7 +85,11 @@ impl N8nApiClient {
     }
 
     /// Remplace un workflow existant par son id.
-    pub fn update_workflow(&self, workflow_id: &str, workflow: &Value) -> Result<Value, N8nApiError> {
+    pub fn update_workflow(
+        &self,
+        workflow_id: &str,
+        workflow: &Value,
+    ) -> Result<Value, N8nApiError> {
         self._request(
             "PUT",
             &format!("/workflows/{workflow_id}"),
@@ -92,14 +101,26 @@ impl N8nApiClient {
 
     /// Supprime un workflow par son id.
     pub fn delete_workflow(&self, workflow_id: &str) -> Result<(), N8nApiError> {
-        let _: Value = self._request("DELETE", &format!("/workflows/{workflow_id}"), None, None, false)?;
+        let _: Value = self._request(
+            "DELETE",
+            &format!("/workflows/{workflow_id}"),
+            None,
+            None,
+            false,
+        )?;
         Ok(())
     }
 
     /// Active ou désactive les déclencheurs d'un workflow.
     pub fn activate_workflow(&self, workflow_id: &str, active: bool) -> Result<Value, N8nApiError> {
         let action = if active { "activate" } else { "deactivate" };
-        self._request("POST", &format!("/workflows/{workflow_id}/{action}"), None, None, false)
+        self._request(
+            "POST",
+            &format!("/workflows/{workflow_id}/{action}"),
+            None,
+            None,
+            false,
+        )
     }
 
     /// Retourne tous les credentials ; une liste manquante est traitée comme vide.
@@ -107,14 +128,19 @@ impl N8nApiClient {
         let payload: Value = self._request("GET", "/credentials", None, None, true)?;
         Ok(payload
             .get("data")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.clone())
+            .and_then(|v| v.as_array()).cloned()
             .unwrap_or_default())
     }
 
     /// Retourne un seul credential, y compris ses données ``data`` secrètes.
     pub fn get_credential(&self, credential_id: &str) -> Result<Value, N8nApiError> {
-        self._request("GET", &format!("/credentials/{credential_id}"), None, None, false)
+        self._request(
+            "GET",
+            &format!("/credentials/{credential_id}"),
+            None,
+            None,
+            false,
+        )
     }
 
     /// Crée un nouveau credential.
@@ -175,7 +201,7 @@ impl N8nApiClient {
         if let Some(p) = params {
             req = req.query(&p);
         }
-        let response = req.send().map_err(|e| N8nApiError::from(e))?;
+        let response = req.send().map_err(N8nApiError::from)?;
 
         let status = response.status();
         if !status.is_success() {

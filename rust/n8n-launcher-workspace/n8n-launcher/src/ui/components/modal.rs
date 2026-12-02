@@ -25,6 +25,8 @@ pub fn modal<'a, Message: Clone + 'static>(
 }
 
 /// Alias explicite pour construire une colonne de modale.
-pub fn modal_body<'a, Message: Clone + 'static>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+pub fn modal_body<'a, Message: Clone + 'static>(
+    items: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
     column(items).spacing(Spacing::MD).into()
 }

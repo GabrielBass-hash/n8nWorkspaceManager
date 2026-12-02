@@ -9,8 +9,8 @@
 //! workspace, et retourne le handle du processus pour détecter sa fermeture
 //! (clic sur la croix).
 
-use std::process::Command;
 use std::path::PathBuf;
+use std::process::Command;
 
 /// Ouvre *url* dans le navigateur par défaut.
 pub fn open_url(url: &str) -> Result<(), String> {
@@ -47,7 +47,13 @@ pub fn open_command<'a>(url: &'a str, system: &str) -> (&'static str, Vec<&'a st
 /// Retourne `None` si aucun n'est trouvé.
 pub fn resolve_chromium_executable(system: &str) -> Option<String> {
     // 1. Cherche dans le PATH.
-    for name in ["chromium", "chromium-browser", "google-chrome", "chrome", "google-chrome-stable"] {
+    for name in [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "chrome",
+        "google-chrome-stable",
+    ] {
         if let Ok(path) = std::env::var("PATH") {
             for dir in path.split(':') {
                 let candidate = std::path::Path::new(dir).join(name);
@@ -55,11 +61,10 @@ pub fn resolve_chromium_executable(system: &str) -> Option<String> {
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::PermissionsExt;
-                        if let Ok(meta) = candidate.metadata() {
-                            if meta.permissions().mode() & 0o111 != 0 {
+                        if let Ok(meta) = candidate.metadata()
+                            && meta.permissions().mode() & 0o111 != 0 {
                                 return Some(candidate.to_string_lossy().to_string());
                             }
-                        }
                     }
                     #[cfg(not(unix))]
                     {

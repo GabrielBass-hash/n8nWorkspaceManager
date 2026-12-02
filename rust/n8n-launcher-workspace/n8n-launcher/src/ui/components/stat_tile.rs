@@ -6,7 +6,11 @@ use iced::{Element, Length};
 use crate::ui::theme::{self, FontSize, Spacing};
 
 /// Tuile numérique (total, en marche…).
-pub fn stat_tile<'a, Message: Clone + 'static>(label: &'a str, value: usize, accent: iced::Color) -> Element<'a, Message> {
+pub fn stat_tile<'a, Message: Clone + 'static>(
+    label: &'a str,
+    value: usize,
+    accent: iced::Color,
+) -> Element<'a, Message> {
     container(
         column![
             text(value.to_string()).size(FontSize::TITLE - 1.0),
@@ -18,7 +22,11 @@ pub fn stat_tile<'a, Message: Clone + 'static>(label: &'a str, value: usize, acc
     .width(Length::Fixed(130.0))
     .style(move |_theme| iced::widget::container::Style {
         background: Some(iced::Background::Color(theme::SURFACE)),
-        border: iced::Border { color: theme::BORDER, width: 1.0, radius: theme::Radius::MD.into() },
+        border: iced::Border {
+            color: theme::BORDER,
+            width: 1.0,
+            radius: theme::Radius::MD.into(),
+        },
         shadow: iced::Shadow {
             color: iced::Color { a: 0.13, ..accent },
             offset: iced::Vector::new(0.0, 2.0),

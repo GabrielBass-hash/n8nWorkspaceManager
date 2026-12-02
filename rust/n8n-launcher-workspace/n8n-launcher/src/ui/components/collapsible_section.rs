@@ -3,12 +3,12 @@
 //! Un titre cliquable qui dévoile/replie un contenu. Le state d'ouverture vit
 //! dans l'écran propriétaire ; le composant ne fait que rendre.
 
-use iced::widget::{button, row, svg, text, Space, Column};
-use iced::{Element, Length, Rotation, Radians};
+use iced::widget::{Column, Space, button, row, svg, text};
+use iced::{Element, Length, Radians, Rotation};
 use std::f32::consts::PI;
 
-use crate::ui::theme::{self, FontSize, Spacing};
 use crate::ui::icons::Icon;
+use crate::ui::theme::{self, FontSize, Spacing};
 
 /// Section repliable : titre + contenu, seul le titre est cliquable.
 pub fn collapsible_section<'a, Message: Clone + 'static>(
@@ -21,11 +21,17 @@ pub fn collapsible_section<'a, Message: Clone + 'static>(
         .width(14.0)
         .height(14.0)
         .style(theme::icon_style(theme::ACCENT))
-        .rotation(if open { Rotation::Floating(Radians(PI)) } else { Rotation::Floating(Radians(0.0)) });
+        .rotation(if open {
+            Rotation::Floating(Radians(PI))
+        } else {
+            Rotation::Floating(Radians(0.0))
+        });
 
     let header = button(
         row![
-            text(title).size(FontSize::LG - 2.0).style(theme::colored_text(theme::TEXT)),
+            text(title)
+                .size(FontSize::LG - 2.0)
+                .style(theme::colored_text(theme::TEXT)),
             Space::new().width(Length::Fill),
             chevron,
         ]

@@ -53,6 +53,7 @@ pub fn wait_for_n8n(
 ) -> Result<(), OwnerSetupError> {
     let client = Client::builder()
         .timeout(Duration::from_secs(10))
+        .cookie_store(true)
         .build()
         .map_err(|e| OwnerSetupError(format!("impossible de créer le client HTTP : {e}")))?;
     let root = base_url.trim_end_matches('/');
@@ -61,7 +62,11 @@ pub fn wait_for_n8n(
 
     while Instant::now() < deadline {
         let per_request = Duration::from_secs(10u64.min(timeout_secs.max(1)));
-        match client.get(format!("{root}/healthz/readiness")).timeout(per_request).send() {
+        match client
+            .get(format!("{root}/healthz/readiness"))
+            .timeout(per_request)
+            .send()
+        {
             Ok(response) if response.status().is_success() => return Ok(()),
             Ok(response) if response.status().as_u16() == 404 => {
                 match client.get(format!("{root}/")).timeout(per_request).send() {
@@ -86,8 +91,8 @@ pub fn wait_for_n8n(
 
 /// Hache un mot de passe propriétaire avec bcrypt.
 pub fn hash_owner_password(password: &str) -> String {
-    let hashed = bcrypt::hash(password, bcrypt::DEFAULT_COST).expect("bcrypt hash failed");
-    hashed
+    
+    bcrypt::hash(password, bcrypt::DEFAULT_COST).expect("bcrypt hash failed")
 }
 
 /// Bootstrap du compte propriétaire n8n et création d'une clé API launcher.
@@ -101,6 +106,7 @@ impl OwnerSetup {
     pub fn new(timeout_secs: u64) -> Result<Self, OwnerSetupError> {
         let client = Client::builder()
             .timeout(Duration::from_secs(timeout_secs))
+            .cookie_store(true)
             .build()
             .map_err(|e| OwnerSetupError(format!("impossible de créer le client HTTP : {e}")))?;
         Ok(Self {
@@ -120,14 +126,24 @@ impl OwnerSetup {
         ready_timeout_secs: u64,
     ) -> Result<ApiCredentials, OwnerSetupError> {
         let root = base_url.trim_end_matches('/');
-        self._ensure_owner(root, email, password, first_name, last_name, ready_timeout_secs)?;
+        self._ensure_owner(
+            root,
+            email,
+            password,
+            first_name,
+            last_name,
+            ready_timeout_secs,
+        )?;
 
         let login: Value = self._request(
             "POST",
             &format!("{root}/rest/login"),
             &serde_json::json!({"emailOrLdapLoginId": email, "password": password}),
         )?;
-        let token = login.get("data").and_then(|v| v.get("token")).and_then(|v| v.as_str());
+        let token = login
+            .get("data")
+            .and_then(|v| v.get("token"))
+            .and_then(|v| v.as_str());
         // n8n n'a plus de jeton dans le corps depuis la 2.33+ ; le cookie de
         // session est le vecteur d'authentification pour les endpoints /rest.
         if token.is_none() {
@@ -157,16 +173,24 @@ impl OwnerSetup {
 
     /// Supprime les clés API "n8n-launcher" existantes.
     fn _remove_launcher_keys(&self, root: &str) -> Result<(), OwnerSetupError> {
-        let response: Value = match self._request("GET", &format!("{root}/rest/api-keys"), &Value::Null) {
-            Ok(v) => v,
-            Err(_) => return Ok(()),
-        };
-        let items = response.get("data").and_then(|v| v.get("items")).and_then(|v| v.as_array());
+        let response: Value =
+            match self._request("GET", &format!("{root}/rest/api-keys"), &Value::Null) {
+                Ok(v) => v,
+                Err(_) => return Ok(()),
+            };
+        let items = response
+            .get("data")
+            .and_then(|v| v.get("items"))
+            .and_then(|v| v.as_array());
         if let Some(items) = items {
             for item in items {
                 if item.get("label").and_then(|v| v.as_str()) == Some("n8n-launcher") {
                     let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                    let _ = self._request("DELETE", &format!("{root}/rest/api-keys/{id}"), &Value::Null);
+                    let _ = self._request(
+                        "DELETE",
+                        &format!("{root}/rest/api-keys/{id}"),
+                        &Value::Null,
+                    );
                 }
             }
         }
@@ -211,8 +235,12 @@ impl OwnerSetup {
             }
             std::thread::sleep(Duration::from_secs(2));
         }
-        Err(last_error
-            .unwrap_or_else(|| OwnerSetupError("n8n n'est pas devenu prêt pour la configuration du compte propriétaire".to_string())))
+        Err(last_error.unwrap_or_else(|| {
+            OwnerSetupError(
+                "n8n n'est pas devenu prêt pour la configuration du compte propriétaire"
+                    .to_string(),
+            )
+        }))
     }
 
     /// Effectue une requête authentifiée et décode la réponse JSON.
@@ -240,11 +268,9 @@ impl OwnerSetup {
                 detail
             )));
         }
-        response.json::<Value>().map_err(|e| {
-            OwnerSetupError(format!(
-                "n8n a renvoyé une réponse non-JSON : {e}"
-            ))
-        })
+        response
+            .json::<Value>()
+            .map_err(|e| OwnerSetupError(format!("n8n a renvoyé une réponse non-JSON : {e}")))
     }
 }
 
@@ -263,5 +289,59 @@ mod tests {
         let hashed = hash_owner_password("test-password");
         assert!(!hashed.is_empty());
         assert_ne!(hashed, "test-password");
+    }
+
+    #[tokio::test]
+    async fn test_client_cookie_store_sends_cookie_on_second_request() {
+        // BUG-6 : owner.rs utilise Client::builder().cookie_store(true).
+        // Ce test vérifie qu'un client avec cookie_store conserve le cookie
+        // Set-Cookie du premier appel et l'envoie sur le second.
+        let mock_server = wiremock::MockServer::start().await;
+
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        // Premier appel : /rest/login répond avec Set-Cookie
+        Mock::given(method("POST"))
+            .and(path("/rest/login"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("Set-Cookie", "n8n-auth=test-cookie-value"),
+            )
+            .mount(&mock_server)
+            .await;
+
+        // Second appel : /rest/api-keys exige le Cookie header
+        Mock::given(method("POST"))
+            .and(path("/rest/api-keys"))
+            .and(header("Cookie", "n8n-auth=test-cookie-value"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&mock_server)
+            .await;
+
+        let client = reqwest::Client::builder()
+            .cookie_store(true)
+            .build()
+            .unwrap();
+
+        // Premier appel : login (le cookie est reçu et stocké)
+        client
+            .post(format!("{}/rest/login", mock_server.uri()))
+            .send()
+            .await
+            .unwrap();
+
+        // Second appel : le cookie doit être renvoyé (le mock avec le header
+        // Cookie doit matcher, donc la réponse est 200).
+        let resp = client
+            .post(format!("{}/rest/api-keys", mock_server.uri()))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            200,
+            "le cookie doit être renvoyé sur le second appel"
+        );
     }
 }

@@ -8,6 +8,9 @@ use crate::workspaces::manager::WorkspaceManager;
 
 /// Ce que l'appelant veut être demandé, dit et montré pendant la fermeture.
 ///
+/// Décision renvoyée par un hook d'échec : réessayer, abandonner, ou avorter.
+type WorkspaceDecision = Box<dyn Fn(Workspace, String) -> Option<bool>>;
+
 /// Chaque défaut est la réponse silencieuse en mode sans tête : ne rien signaler,
 /// ne rien échouer, continuer. Un appelant qui veut une boîte de dialogue implémente
 /// les deux hooks ``on_*_failed`` ; un appelant qui veut du progrès implémente
@@ -18,10 +21,10 @@ pub struct CloseHooks {
     pub on_progress: Option<Box<dyn Fn(String)>>,
     /// Retourne True pour réessayer l'export, False pour s'arrêter sans synchro,
     /// ni l'un ni l'autre (None) pour avorter toute la fermeture.
-    pub on_sync_failed: Option<Box<dyn Fn(Workspace, String) -> Option<bool>>>,
+    pub on_sync_failed: Option<WorkspaceDecision>,
     /// Retourne True pour réessayer l'arrêt, False pour l'ignorer et continuer,
     /// None pour avorter.
-    pub on_stop_failed: Option<Box<dyn Fn(Workspace, String) -> Option<bool>>>,
+    pub on_stop_failed: Option<WorkspaceDecision>,
     /// Appelé après une synchro validée localement mais non poussée.
     pub on_push_failed: Option<Box<dyn Fn(Workspace)>>,
 }
@@ -57,9 +60,7 @@ impl CloseSequence {
             return true;
         }
         if let Some(on_progress) = &self.hooks.on_progress {
-            on_progress(
-                "Fermeture : synchronisation des workflows puis arrêt de n8n…".to_string(),
-            );
+            on_progress("Fermeture : synchronisation des workflows puis arrêt de n8n…".to_string());
         }
         // Reconcile first so decisions are made on real state.
         let _ = self.manager.reconcile_all();
@@ -81,26 +82,26 @@ impl CloseSequence {
 
     fn _sync(&self, workspace: &Workspace, rest: &[Workspace]) -> bool {
         if let Some(on_progress) = &self.hooks.on_progress {
-            on_progress(format!("Fermeture : synchronisation de « {} »…", workspace.name));
+            on_progress(format!(
+                "Fermeture : synchronisation de « {} »…",
+                workspace.name
+            ));
         }
         match self._export(workspace) {
-            Ok(()) => {
-                match self.manager.sync_git(workspace, true) {
-                    Ok(()) => {}
-                    Err(_) => {
-                        return self._after_sync_failed(workspace, rest, "git sync failed".to_string());
-                    }
+            Ok(()) => match self.manager.sync_git(workspace, true) {
+                Ok(()) => {}
+                Err(_) => {
+                    return self._after_sync_failed(workspace, rest, "git sync failed".to_string());
                 }
-            }
+            },
             Err(_) => {
                 return self._after_sync_failed(workspace, rest, "export failed".to_string());
             }
         }
-        if workspace.git_push_failed {
-            if let Some(on_push_failed) = &self.hooks.on_push_failed {
+        if workspace.git_push_failed
+            && let Some(on_push_failed) = &self.hooks.on_push_failed {
                 on_push_failed(workspace.clone());
             }
-        }
         self._stop(workspace, rest)
     }
 
@@ -110,7 +111,8 @@ impl CloseSequence {
         }
         let api_key = workspace.api_key.clone().unwrap();
         let base_url = format!("http://localhost:{}", workspace.port);
-        let client = crate::n8n::api::N8nApiClient::new(&base_url, &api_key, 30).map_err(|e| e.to_string())?;
+        let client = crate::n8n::api::N8nApiClient::new(&base_url, &api_key, 30)
+            .map_err(|e| e.to_string())?;
         let pipelines_dir = workspace.workflows_dir.join("n8nPipelines");
         let _ = std::fs::create_dir_all(&pipelines_dir);
         let _ = crate::n8n::workflows::export_all(
@@ -131,12 +133,7 @@ impl CloseSequence {
         }
     }
 
-    fn _after_sync_failed(
-        &self,
-        workspace: &Workspace,
-        rest: &[Workspace],
-        error: String,
-    ) -> bool {
+    fn _after_sync_failed(&self, workspace: &Workspace, rest: &[Workspace], error: String) -> bool {
         if let Some(on_sync_failed) = &self.hooks.on_sync_failed {
             match on_sync_failed(workspace.clone(), error) {
                 Some(true) => return self._sync(workspace, rest),
@@ -147,18 +144,16 @@ impl CloseSequence {
         false
     }
 
-    fn _after_stop_failed(
-        &self,
-        workspace: &Workspace,
-        rest: &[Workspace],
-        error: String,
-    ) -> bool {
+    fn _after_stop_failed(&self, workspace: &Workspace, rest: &[Workspace], error: String) -> bool {
         if let Some(on_stop_failed) = &self.hooks.on_stop_failed {
             match on_stop_failed(workspace.clone(), error) {
                 Some(true) => return self._stop(workspace, rest),
                 Some(false) => {
                     if let Some(on_progress) = &self.hooks.on_progress {
-                        on_progress(format!("Fermeture : arrêt de « {} » ignoré.", workspace.name));
+                        on_progress(format!(
+                            "Fermeture : arrêt de « {} » ignoré.",
+                            workspace.name
+                        ));
                     }
                     return self._next(rest);
                 }

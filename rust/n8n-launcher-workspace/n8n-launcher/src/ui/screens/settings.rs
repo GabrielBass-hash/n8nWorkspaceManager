@@ -107,7 +107,10 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
     .spacing(Spacing::SM)
     .align_y(iced::alignment::Vertical::Center);
 
-    let latest = state.update_latest.clone().unwrap_or_else(|| "—".to_string());
+    let latest = state
+        .update_latest
+        .clone()
+        .unwrap_or_else(|| "—".to_string());
     let update_status = if let Some(err) = &state.update_error {
         format!("Vérification impossible : {err}")
     } else if state.update_latest.is_some() {
@@ -129,7 +132,9 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
         components::section::<Message>(
             "GitHub",
             column![
-                text(token_hint).size(FontSize::SM - 1.0).style(theme::muted_text),
+                text(token_hint)
+                    .size(FontSize::SM - 1.0)
+                    .style(theme::muted_text),
                 token_row,
             ]
             .spacing(Spacing::MD - 2.0)
@@ -141,11 +146,17 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
             column![
                 components::labeled::<Message>("Version installée", state.update_current.clone()),
                 components::labeled::<Message>("Dernière version", latest),
-                text(update_status).size(FontSize::SM - 1.0).style(theme::muted_text),
+                text(update_status)
+                    .size(FontSize::SM - 1.0)
+                    .style(theme::muted_text),
                 row![
                     components::button::icon_action::<Message>(
                         Icon::Update,
-                        if state.checking_updates { "Vérification…" } else { "Vérifier" },
+                        if state.checking_updates {
+                            "Vérification…"
+                        } else {
+                            "Vérifier"
+                        },
                         Message::Settings(SettingsMessage::CheckUpdates),
                         components::button::ButtonKind::Primary,
                         theme::ON_ACCENT,
@@ -172,4 +183,3 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
     .spacing(Spacing::LG - 2.0)
     .into()
 }
-

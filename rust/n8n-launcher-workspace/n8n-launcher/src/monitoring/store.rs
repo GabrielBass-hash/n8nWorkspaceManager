@@ -97,16 +97,14 @@ impl EventStore {
             "INSERT INTO events(timestamp, name, level, message, context, exception) \
              VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
-        stmt.execute(
-            (
-                &event.timestamp,
-                &event.name,
-                &event.level,
-                &event.message,
-                &context_json,
-                exception,
-            ),
-        )?;
+        stmt.execute((
+            &event.timestamp,
+            &event.name,
+            &event.level,
+            &event.message,
+            &context_json,
+            exception,
+        ))?;
 
         let event_id = connection.last_insert_rowid();
 
@@ -145,7 +143,8 @@ impl EventStore {
         let mut connection = self.connection.lock().unwrap();
         let connection = connection.as_mut().ok_or(StoreError::Closed)?;
 
-        let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events".to_string();
+        let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events"
+            .to_string();
         if !clauses.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&clauses.join(" AND "));
@@ -157,7 +156,10 @@ impl EventStore {
         }
 
         let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(params.into_iter()), _row_to_event)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(params.into_iter()),
+            _row_to_event,
+        )?;
         let mut events = Vec::new();
         for row in rows {
             events.push(row?);
@@ -227,7 +229,8 @@ impl EventStore {
         let mut connection = self.connection.lock().unwrap();
         let connection = connection.as_mut().ok_or(StoreError::Closed)?;
 
-        let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events".to_string();
+        let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events"
+            .to_string();
         if !clauses.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&clauses.join(" AND "));
@@ -239,7 +242,10 @@ impl EventStore {
         }
 
         let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(params.into_iter()), _row_to_event)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(params.into_iter()),
+            _row_to_event,
+        )?;
         let mut events = Vec::new();
         for row in rows {
             events.push(row?);
@@ -249,6 +255,11 @@ impl EventStore {
     }
 
     /// Écrit les événements correspondants sous forme de tableau JSON et retourne le nombre de lignes.
+    ///
+    /// Les six options de filtre sont indépendantes et optionnelles ; les regrouper
+    /// dans une structure supplémentaire n'apporterait pas de valeur ici (un seul
+    /// appelant, et `search_events` les prend déjà en paramètres séparés).
+    #[allow(clippy::too_many_arguments)]
     pub fn export_events(
         &self,
         target: &std::path::Path,
@@ -324,7 +335,9 @@ fn _retention_cutoff(retention_days: u32) -> String {
 
 /// Retourne l'horodatage actuel au format de stockage.
 fn _now_timestamp() -> Result<String, StoreError> {
-    Ok(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())
+    Ok(chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.6fZ")
+        .to_string())
 }
 
 /// Ajoute les filtres de temps inclusifs à une requête SQL.
@@ -346,11 +359,12 @@ fn _add_time_filters(
 
 /// Valide une limite optionnelle.
 fn _validate_limit(limit: Option<u32>) -> Result<(), StoreError> {
-    if let Some(limit) = limit {
-        if limit < 1 {
-            return Err(StoreError::String("limit must be greater than zero".to_string()));
+    if let Some(limit) = limit
+        && limit < 1 {
+            return Err(StoreError::String(
+                "limit must be greater than zero".to_string(),
+            ));
         }
-    }
     Ok(())
 }
 
@@ -360,7 +374,9 @@ fn _validate_interval(since: Option<&str>, until: Option<&str>) -> Result<(), St
         (None, _) | (_, None) => Ok(()),
         (Some(s), Some(u)) => {
             if s > u {
-                Err(StoreError::String("since must not be after until".to_string()))
+                Err(StoreError::String(
+                    "since must not be after until".to_string(),
+                ))
             } else {
                 Ok(())
             }
@@ -410,7 +426,11 @@ fn _restrict_db_files(path: &std::path::Path) -> Result<(), StoreError> {
     _restrict_file(path)?;
     for suffix in ["-wal", "-shm"] {
         let sidecar = path.with_file_name(
-            path.file_name().unwrap_or_default().to_string_lossy().to_string() + suffix,
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+                + suffix,
         );
         if sidecar.exists() {
             _restrict_file(&sidecar)?;
@@ -447,8 +467,16 @@ mod tests {
     #[test]
     fn test_read_events_chronological() -> Result<(), StoreError> {
         let (store, _dir) = test_store()?;
-        store.append(&Event::new("a".to_string(), "INFO".to_string(), "first".to_string()))?;
-        store.append(&Event::new("b".to_string(), "INFO".to_string(), "second".to_string()))?;
+        store.append(&Event::new(
+            "a".to_string(),
+            "INFO".to_string(),
+            "first".to_string(),
+        ))?;
+        store.append(&Event::new(
+            "b".to_string(),
+            "INFO".to_string(),
+            "second".to_string(),
+        ))?;
 
         let events = store.read_events(None, None, None)?;
         assert_eq!(events.len(), 2);
@@ -460,8 +488,16 @@ mod tests {
     #[test]
     fn test_search_by_name() -> Result<(), StoreError> {
         let (store, _dir) = test_store()?;
-        store.append(&Event::new("deploy".to_string(), "INFO".to_string(), "started".to_string()))?;
-        store.append(&Event::new("build".to_string(), "ERROR".to_string(), "failed".to_string()))?;
+        store.append(&Event::new(
+            "deploy".to_string(),
+            "INFO".to_string(),
+            "started".to_string(),
+        ))?;
+        store.append(&Event::new(
+            "build".to_string(),
+            "ERROR".to_string(),
+            "failed".to_string(),
+        ))?;
 
         let events = store.search_events(None, Some("deploy"), None, None, None, None)?;
         assert_eq!(events.len(), 1);
@@ -472,8 +508,16 @@ mod tests {
     #[test]
     fn test_search_by_level() -> Result<(), StoreError> {
         let (store, _dir) = test_store()?;
-        store.append(&Event::new("a".to_string(), "INFO".to_string(), "x".to_string()))?;
-        store.append(&Event::new("b".to_string(), "ERROR".to_string(), "y".to_string()))?;
+        store.append(&Event::new(
+            "a".to_string(),
+            "INFO".to_string(),
+            "x".to_string(),
+        ))?;
+        store.append(&Event::new(
+            "b".to_string(),
+            "ERROR".to_string(),
+            "y".to_string(),
+        ))?;
 
         let events = store.search_events(None, None, Some("error"), None, None, None)?;
         assert_eq!(events.len(), 1);
@@ -484,8 +528,16 @@ mod tests {
     #[test]
     fn test_search_by_query() -> Result<(), StoreError> {
         let (store, _dir) = test_store()?;
-        store.append(&Event::new("deploy".to_string(), "INFO".to_string(), "workspace ws1 started".to_string()))?;
-        store.append(&Event::new("build".to_string(), "INFO".to_string(), "workspace ws2 built".to_string()))?;
+        store.append(&Event::new(
+            "deploy".to_string(),
+            "INFO".to_string(),
+            "workspace ws1 started".to_string(),
+        ))?;
+        store.append(&Event::new(
+            "build".to_string(),
+            "INFO".to_string(),
+            "workspace ws2 built".to_string(),
+        ))?;
 
         let events = store.search_events(Some("ws1"), None, None, None, None, None)?;
         assert_eq!(events.len(), 1);
@@ -496,7 +548,11 @@ mod tests {
     #[test]
     fn test_prune_old_events() -> Result<(), StoreError> {
         let (store, _dir) = test_store()?;
-        store.append(&Event::new("old".to_string(), "INFO".to_string(), "x".to_string()))?;
+        store.append(&Event::new(
+            "old".to_string(),
+            "INFO".to_string(),
+            "x".to_string(),
+        ))?;
         let count = store.prune_old_events()?;
         assert_eq!(count, 0);
         Ok(())
@@ -514,7 +570,11 @@ mod tests {
     #[test]
     fn test_export_events() -> Result<(), StoreError> {
         let (store, _dir) = test_store()?;
-        store.append(&Event::new("export_test".to_string(), "INFO".to_string(), "data".to_string()))?;
+        store.append(&Event::new(
+            "export_test".to_string(),
+            "INFO".to_string(),
+            "data".to_string(),
+        ))?;
 
         let dir = tempfile::tempdir()?;
         let target = dir.path().join("export.json");
@@ -528,7 +588,11 @@ mod tests {
     fn test_closed_store_returns_error() -> Result<(), StoreError> {
         let (store, _dir) = test_store()?;
         store.close()?;
-        let result = store.append(&Event::new("x".to_string(), "INFO".to_string(), "y".to_string()));
+        let result = store.append(&Event::new(
+            "x".to_string(),
+            "INFO".to_string(),
+            "y".to_string(),
+        ));
         assert!(matches!(result, Err(StoreError::Closed)));
         Ok(())
     }

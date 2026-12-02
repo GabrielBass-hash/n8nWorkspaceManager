@@ -4,6 +4,4 @@
 pub mod compose;
 pub mod manager;
 
-pub use compose::{
-    compose_project_name, render_compose, render_remote_compose, write_compose,
-};
+pub use compose::{compose_project_name, render_compose, render_remote_compose, write_compose};

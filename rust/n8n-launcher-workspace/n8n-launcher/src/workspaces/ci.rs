@@ -98,12 +98,12 @@ pub fn collect_workflows(workflows_dir: &Path) -> Vec<String> {
     let mut seen_basename: HashSet<String> = HashSet::new();
 
     let pipelines_dir = workflows_dir.join("n8nPipelines");
-    if pipelines_dir.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(&pipelines_dir) {
+    if pipelines_dir.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&pipelines_dir) {
             let mut paths: Vec<_> = entries
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "json"))
+                .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "json"))
                 .collect();
             paths.sort();
             for path in paths {
@@ -114,13 +114,12 @@ pub fn collect_workflows(workflows_dir: &Path) -> Vec<String> {
                 }
             }
         }
-    }
 
     if let Ok(entries) = std::fs::read_dir(workflows_dir) {
         let mut paths: Vec<_> = entries
             .filter_map(|e| e.ok())
             .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().map_or(false, |ext| ext == "json"))
+            .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "json"))
             .collect();
         paths.sort();
         for path in paths {
@@ -148,7 +147,7 @@ pub fn load_export(workflows_dir: &Path, rel: &str) -> Option<Value> {
     }
     let data = std::fs::read_to_string(&path).ok()?;
     let data: Value = serde_json::from_str(&data).ok()?;
-    if !data.is_object() || !data.get("nodes").map_or(false, |n| n.is_array()) {
+    if !data.is_object() || !data.get("nodes").is_some_and(|n| n.is_array()) {
         return None;
     }
     Some(data)
@@ -194,17 +193,17 @@ pub fn write_selection(workflows_dir: &Path, selected: &HashSet<String>) {
 
 /// Retourne True quand le type de node n8n est un déclencheur (le type se termine par Trigger).
 fn _is_trigger_type(node_type: &str) -> bool {
-    node_type.rsplit('.').next().map_or(false, |s| s.ends_with("Trigger"))
+    node_type
+        .rsplit('.')
+        .next()
+        .is_some_and(|s| s.ends_with("Trigger"))
 }
 
 /// Retourne les noms d'affichage des credentials absents de *provided*.
 ///
 /// Les nodes avec des données épinglées sont exclus : un node épinglé tourne
 /// sur ses données épinglées et n'a pas besoin de ses credentials à l'exécution.
-pub fn missing_credentials(
-    export: &Value,
-    provided: &HashSet<String>,
-) -> Vec<String> {
+pub fn missing_credentials(export: &Value, provided: &HashSet<String>) -> Vec<String> {
     let pin_data = export.get("pinData").and_then(|v| v.as_object());
     let mut missing: HashSet<String> = HashSet::new();
     let nodes = export.get("nodes").and_then(|v| v.as_array());
@@ -214,11 +213,10 @@ pub fn missing_credentials(
                 continue;
             }
             let node_name = node.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if let Some(pd) = pin_data {
-                if pd.contains_key(node_name) {
+            if let Some(pd) = pin_data
+                && pd.contains_key(node_name) {
                     continue;
                 }
-            }
             let credentials = node.get("credentials").and_then(|v| v.as_object());
             if let Some(creds) = credentials {
                 for (_key, credential) in creds {
@@ -263,26 +261,23 @@ fn default_start_trigger(export: &Value) -> Option<String> {
     let nodes = export.get("nodes").and_then(|v| v.as_array())?;
     let pin_data = export.get("pinData").and_then(|v| v.as_object());
     for node in nodes {
-        if let Some(obj) = node.as_object() {
-            if let Some(ntype) = obj.get("type").and_then(|v| v.as_str()) {
-                if MANUAL_TRIGGER_TYPES.contains(&ntype) {
-                    return obj.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+        if let Some(obj) = node.as_object()
+            && let Some(ntype) = obj.get("type").and_then(|v| v.as_str())
+                && MANUAL_TRIGGER_TYPES.contains(&ntype) {
+                    return obj
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
                 }
-            }
-        }
     }
     for node in nodes {
-        if let Some(obj) = node.as_object() {
-            if let Some(ntype) = obj.get("type").and_then(|v| v.as_str()) {
-                if _is_trigger_type(ntype) {
-                    if let Some(name) = obj.get("name").and_then(|v| v.as_str()) {
-                        if pin_data.map_or(false, |pd| pd.contains_key(name)) {
+        if let Some(obj) = node.as_object()
+            && let Some(ntype) = obj.get("type").and_then(|v| v.as_str())
+                && _is_trigger_type(ntype)
+                    && let Some(name) = obj.get("name").and_then(|v| v.as_str())
+                        && pin_data.is_some_and(|pd| pd.contains_key(name)) {
                             return Some(name.to_string());
                         }
-                    }
-                }
-            }
-        }
     }
     None
 }
@@ -292,8 +287,16 @@ fn _credential_keys(credentials: &[Value]) -> HashSet<String> {
     let mut keys = HashSet::new();
     for item in credentials {
         if let Some(obj) = item.as_object() {
-            let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let ctype = obj.get("type").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let ctype = obj
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             if !name.is_empty() && !ctype.is_empty() {
                 keys.insert(format!("{ctype}/{name}"));
             }
@@ -311,10 +314,7 @@ fn _credential_keys(credentials: &[Value]) -> HashSet<String> {
 ///
 /// La raison est un texte français lisible par l'utilisateur expliquant le
 /// refus le cas échéant.
-pub fn workflow_eligibility(
-    export: &Value,
-    credentials: &[Value],
-) -> (bool, String) {
+pub fn workflow_eligibility(export: &Value, credentials: &[Value]) -> (bool, String) {
     let nodes: Vec<Value> = export
         .get("nodes")
         .and_then(|v| v.as_array())
@@ -328,7 +328,7 @@ pub fn workflow_eligibility(
         .filter(|node| {
             node.get("type")
                 .and_then(|v| v.as_str())
-                .map_or(false, |t| _is_trigger_type(t))
+                .is_some_and(_is_trigger_type)
         })
         .collect();
 
@@ -342,7 +342,9 @@ pub fn workflow_eligibility(
         .collect();
 
     let runnable = MANUAL_TRIGGER_TYPES.iter().any(|t| node_types.contains(*t))
-        || SCHEDULE_TRIGGER_TYPES.iter().any(|t| node_types.contains(*t))
+        || SCHEDULE_TRIGGER_TYPES
+            .iter()
+            .any(|t| node_types.contains(*t))
         || default_start_trigger(export).is_some();
 
     if !runnable {
@@ -355,7 +357,10 @@ pub fn workflow_eligibility(
     let credential_keys = _credential_keys(credentials);
     let missing = missing_credentials(export, &credential_keys);
     if !missing.is_empty() {
-        return (false, format!("credentials manquantes : {}", missing.join(", ")));
+        return (
+            false,
+            format!("credentials manquantes : {}", missing.join(", ")),
+        );
     }
 
     (true, String::new())
@@ -373,21 +378,12 @@ fn _safe_image_tag(version: &str) -> String {
 
 /// Retourne chaque fichier généré sous la forme ``chemin relatif -> contenu``.
 pub fn render_harness(n8n_version: &str) -> Vec<(String, String)> {
-    let image = format!(
-        "docker.n8n.io/n8nio/n8n:{}",
-        _safe_image_tag(n8n_version)
-    );
+    let image = format!("docker.n8n.io/n8nio/n8n:{}", _safe_image_tag(n8n_version));
     vec![
         (WORKFLOW_FILE.to_string(), _workflow_content()),
         (VALIDATE_FILE.to_string(), _validate_content()),
-        (
-            RUNNER_FILE.to_string(),
-            _runner_content(&image),
-        ),
-        (
-            format!("{CI_DIR}/{SELECTION_FILE}"),
-            _empty_selection(),
-        ),
+        (RUNNER_FILE.to_string(), _runner_content(&image)),
+        (format!("{CI_DIR}/{SELECTION_FILE}"), _empty_selection()),
     ]
 }
 
@@ -404,137 +400,11 @@ fn _validate_content() -> String {
 }
 
 fn _runner_content(image: &str) -> String {
-    TEMPLATE_RUNNER.replace(_MARKER_TOKEN, GENERATED_MARKER).replace(_IMAGE_TOKEN, image)
+    TEMPLATE_RUNNER
+        .replace(_MARKER_TOKEN, GENERATED_MARKER)
+        .replace(_IMAGE_TOKEN, image)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_github_repo_path_https() {
-        assert_eq!(
-            github_repo_path(Some("https://github.com/owner/repo.git")),
-            Some("owner/repo".to_string())
-        );
-        assert_eq!(
-            github_repo_path(Some("https://github.com/owner/repo")),
-            Some("owner/repo".to_string())
-        );
-        assert_eq!(github_repo_path(Some("https://gitlab.com/owner/repo.git")), None);
-        assert_eq!(github_repo_path(None), None);
-        assert_eq!(github_repo_path(Some("")), None);
-    }
-
-    #[test]
-    fn test_github_repo_path_ssh() {
-        assert_eq!(
-            github_repo_path(Some("git@github.com:owner/repo.git")),
-            Some("owner/repo".to_string())
-        );
-        assert_eq!(
-            github_repo_path(Some("ssh://git@github.com/owner/repo.git")),
-            Some("owner/repo".to_string())
-        );
-    }
-
-    #[test]
-    fn test_github_repo_path_with_dots() {
-        assert_eq!(
-            github_repo_path(Some("https://github.com/my-org/my.repo.git")),
-            Some("my-org/my.repo".to_string())
-        );
-    }
-
-    #[test]
-    fn test_collect_workflows_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let result = collect_workflows(dir.path());
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn test_load_export_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(load_export(dir.path(), "nonexistent.json").is_none());
-    }
-
-    #[test]
-    fn test_workflow_eligibility_no_triggers() {
-        let export = serde_json::json!({"nodes": []});
-        let eligible = workflow_eligibility(&export, &[]);
-        assert!(!eligible.0);
-        assert_eq!(eligible.1, "aucun déclencheur");
-    }
-
-    #[test]
-    fn test_workflow_eligibility_manual_trigger() {
-        let export = serde_json::json!({
-            "nodes": [
-                {"name": "Start", "type": "n8n-nodes-base.manualTrigger"}
-            ]
-        });
-        let eligible = workflow_eligibility(&export, &[]);
-        assert!(eligible.0);
-        assert!(eligible.1.is_empty());
-    }
-
-    #[test]
-    fn test_workflow_eligibility_missing_credentials() {
-        let export = serde_json::json!({
-            "nodes": [
-                {"name": "Start", "type": "n8n-nodes-base.manualTrigger"},
-                {"name": "DB", "type": "n8n-nodes-base.postgres", "credentials": {"postgresCredential": {"name": "my-db", "type": "postgres"}}}
-            ]
-        });
-        let eligible = workflow_eligibility(&export, &[]);
-        assert!(!eligible.0);
-        assert!(eligible.1.contains("credentials manquantes"));
-    }
-
-    #[test]
-    fn test_workflow_eligibility_with_credentials() {
-        let export = serde_json::json!({
-            "nodes": [
-                {"name": "Start", "type": "n8n-nodes-base.manualTrigger"},
-                {"name": "DB", "type": "n8n-nodes-base.postgres", "credentials": {"postgresCredential": {"name": "my-db", "type": "postgres"}}}
-            ]
-        });
-        let credentials = vec![serde_json::json!({"name": "my-db", "type": "postgres"})];
-        let eligible = workflow_eligibility(&export, &credentials);
-        assert!(eligible.0);
-        assert!(eligible.1.is_empty());
-    }
-
-    #[test]
-    fn test_render_harness() {
-        let files = render_harness("2.40.0");
-        let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
-        let selection_path = format!("{CI_DIR}/{SELECTION_FILE}");
-        assert!(paths.contains(&WORKFLOW_FILE));
-        assert!(paths.contains(&VALIDATE_FILE));
-        assert!(paths.contains(&RUNNER_FILE));
-        assert!(paths.contains(&selection_path.as_str()));
-        // Only the three template files contain the GENERATED_MARKER
-        for (path, content) in &files {
-            if path != &format!("{CI_DIR}/{SELECTION_FILE}") {
-                assert!(content.contains(GENERATED_MARKER), "missing marker in {path}");
-            }
-        }
-        // Runner should contain the pinned image
-        let runner_entry = files.iter().find(|(p, _)| p == RUNNER_FILE).unwrap();
-        let runner = runner_entry.1.as_str();
-        assert!(runner.contains("docker.n8n.io/n8nio/n8n:2.40.0"));
-    }
-
-    #[test]
-    fn test_render_harness_invalid_version() {
-        let files = render_harness("invalid version!!");
-        let runner_entry = files.iter().find(|(p, _)| p == RUNNER_FILE).unwrap();
-        let runner = runner_entry.1.as_str();
-        assert!(runner.contains("docker.n8n.io/n8nio/n8n:2.40.0"));
-    }
-}
 
 const TEMPLATE_WORKFLOW: &str = r#"# __MARKER__
 # GitHub Actions CI pour ce workspace n8n : exécute les pipelines sélectionnées
@@ -879,3 +749,137 @@ def create_api_key(http: Http) -> str {
     }
     return str(secret)
 "#;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_github_repo_path_https() {
+        assert_eq!(
+            github_repo_path(Some("https://github.com/owner/repo.git")),
+            Some("owner/repo".to_string())
+        );
+        assert_eq!(
+            github_repo_path(Some("https://github.com/owner/repo")),
+            Some("owner/repo".to_string())
+        );
+        assert_eq!(
+            github_repo_path(Some("https://gitlab.com/owner/repo.git")),
+            None
+        );
+        assert_eq!(github_repo_path(None), None);
+        assert_eq!(github_repo_path(Some("")), None);
+    }
+
+    #[test]
+    fn test_github_repo_path_ssh() {
+        assert_eq!(
+            github_repo_path(Some("git@github.com:owner/repo.git")),
+            Some("owner/repo".to_string())
+        );
+        assert_eq!(
+            github_repo_path(Some("ssh://git@github.com/owner/repo.git")),
+            Some("owner/repo".to_string())
+        );
+    }
+
+    #[test]
+    fn test_github_repo_path_with_dots() {
+        assert_eq!(
+            github_repo_path(Some("https://github.com/my-org/my.repo.git")),
+            Some("my-org/my.repo".to_string())
+        );
+    }
+
+    #[test]
+    fn test_collect_workflows_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = collect_workflows(dir.path());
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn test_load_export_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(load_export(dir.path(), "nonexistent.json").is_none());
+    }
+
+    #[test]
+    fn test_workflow_eligibility_no_triggers() {
+        let export = serde_json::json!({"nodes": []});
+        let eligible = workflow_eligibility(&export, &[]);
+        assert!(!eligible.0);
+        assert_eq!(eligible.1, "aucun déclencheur");
+    }
+
+    #[test]
+    fn test_workflow_eligibility_manual_trigger() {
+        let export = serde_json::json!({
+            "nodes": [
+                {"name": "Start", "type": "n8n-nodes-base.manualTrigger"}
+            ]
+        });
+        let eligible = workflow_eligibility(&export, &[]);
+        assert!(eligible.0);
+        assert!(eligible.1.is_empty());
+    }
+
+    #[test]
+    fn test_workflow_eligibility_missing_credentials() {
+        let export = serde_json::json!({
+            "nodes": [
+                {"name": "Start", "type": "n8n-nodes-base.manualTrigger"},
+                {"name": "DB", "type": "n8n-nodes-base.postgres", "credentials": {"postgresCredential": {"name": "my-db", "type": "postgres"}}}
+            ]
+        });
+        let eligible = workflow_eligibility(&export, &[]);
+        assert!(!eligible.0);
+        assert!(eligible.1.contains("credentials manquantes"));
+    }
+
+    #[test]
+    fn test_workflow_eligibility_with_credentials() {
+        let export = serde_json::json!({
+            "nodes": [
+                {"name": "Start", "type": "n8n-nodes-base.manualTrigger"},
+                {"name": "DB", "type": "n8n-nodes-base.postgres", "credentials": {"postgresCredential": {"name": "my-db", "type": "postgres"}}}
+            ]
+        });
+        let credentials = vec![serde_json::json!({"name": "my-db", "type": "postgres"})];
+        let eligible = workflow_eligibility(&export, &credentials);
+        assert!(eligible.0);
+        assert!(eligible.1.is_empty());
+    }
+
+    #[test]
+    fn test_render_harness() {
+        let files = render_harness("2.40.0");
+        let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        let selection_path = format!("{CI_DIR}/{SELECTION_FILE}");
+        assert!(paths.contains(&WORKFLOW_FILE));
+        assert!(paths.contains(&VALIDATE_FILE));
+        assert!(paths.contains(&RUNNER_FILE));
+        assert!(paths.contains(&selection_path.as_str()));
+        // Only the three template files contain the GENERATED_MARKER
+        for (path, content) in &files {
+            if path != &format!("{CI_DIR}/{SELECTION_FILE}") {
+                assert!(
+                    content.contains(GENERATED_MARKER),
+                    "missing marker in {path}"
+                );
+            }
+        }
+        // Runner should contain the pinned image
+        let runner_entry = files.iter().find(|(p, _)| p == RUNNER_FILE).unwrap();
+        let runner = runner_entry.1.as_str();
+        assert!(runner.contains("docker.n8n.io/n8nio/n8n:2.40.0"));
+    }
+
+    #[test]
+    fn test_render_harness_invalid_version() {
+        let files = render_harness("invalid version!!");
+        let runner_entry = files.iter().find(|(p, _)| p == RUNNER_FILE).unwrap();
+        let runner = runner_entry.1.as_str();
+        assert!(runner.contains("docker.n8n.io/n8nio/n8n:2.40.0"));
+    }
+}

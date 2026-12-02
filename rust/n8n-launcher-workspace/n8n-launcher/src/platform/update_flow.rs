@@ -11,6 +11,13 @@ use std::sync::{Arc, Mutex};
 /// Délai après le lancement avant que la vérification automatique ne s'enclenche (ms).
 pub const LAUNCH_CHECK_DELAY_MS: u64 = 1500;
 
+/// Action à exécuter une fois, envoyable entre threads.
+type OnceCallback = Box<dyn FnOnce() + Send>;
+/// File d'attente d'actions à exécuter (partagée entre le contrôleur et l'UI).
+type EventQueue = Arc<Mutex<VecDeque<OnceCallback>>>;
+/// Planifie une vérification différée : délai en ms + action à exécuter.
+type ScheduleFn = Arc<dyn Fn(u64, OnceCallback) + Send + Sync>;
+
 /// Vérifie la disponibilité d'une version plus récente du launcher et guide la mise à jour.
 ///
 /// Toute vérification est best effort et tout résultat est une *question posée à l'utilisateur*.
@@ -18,13 +25,13 @@ pub const LAUNCH_CHECK_DELAY_MS: u64 = 1500;
 /// utilisateur qui ne veut pas de la mise à jour n'est pas une erreur.
 #[derive(Clone)]
 pub struct UpdateController {
-    pub _events: Arc<Mutex<VecDeque<Box<dyn FnOnce() + Send>>>>,
-    pub events: Arc<Mutex<VecDeque<Box<dyn FnOnce() + Send>>>>,
+    pub _events: EventQueue,
+    pub events: EventQueue,
     set_status: Arc<dyn Fn(String) + Send + Sync>,
     on_offer: Arc<dyn Fn(String, String) -> bool + Send + Sync>,
     on_error: Arc<dyn Fn(String, String) + Send + Sync>,
     on_status_link: Arc<dyn Fn(String, String) + Send + Sync>,
-    schedule: Arc<dyn Fn(u64, Box<dyn FnOnce() + Send>) + Send + Sync>,
+    schedule: ScheduleFn,
     is_closed: Arc<dyn Fn() -> bool + Send + Sync>,
     finish_close: Arc<dyn Fn() + Send + Sync>,
 }
@@ -36,7 +43,7 @@ impl UpdateController {
         on_offer: Box<dyn Fn(String, String) -> bool + Send + Sync>,
         on_error: Box<dyn Fn(String, String) + Send + Sync>,
         on_status_link: Box<dyn Fn(String, String) + Send + Sync>,
-        schedule: Box<dyn Fn(u64, Box<dyn FnOnce() + Send>) + Send + Sync>,
+        schedule: Box<dyn Fn(u64, OnceCallback) + Send + Sync>,
         is_closed: Box<dyn Fn() -> bool + Send + Sync>,
         finish_close: Box<dyn Fn() + Send + Sync>,
     ) -> Self {
@@ -179,7 +186,13 @@ impl UpdateController {
             }
         };
 
-        match updater::download_asset(&asset.url, &dest, None, Some(asset.size), Some(&progress_fn)) {
+        match updater::download_asset(
+            &asset.url,
+            &dest,
+            None,
+            Some(asset.size),
+            Some(&progress_fn),
+        ) {
             Ok(()) => {
                 let me = self.clone();
                 let d = dest.clone();
@@ -238,15 +251,19 @@ impl UpdateController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn test_launch_check_delay() {
         assert_eq!(LAUNCH_CHECK_DELAY_MS, 1500);
     }
 
-    fn make_controller() -> (UpdateController, Arc<AtomicBool>, Arc<std::sync::Mutex<Vec<String>>>) {
+    fn make_controller() -> (
+        UpdateController,
+        Arc<AtomicBool>,
+        Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
         let closed = Arc::new(AtomicBool::new(false));
         let statuses = Arc::new(std::sync::Mutex::new(Vec::new()));
         let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -259,7 +276,10 @@ mod tests {
             }),
             Box::new({
                 let ac = asked.clone();
-                move |t, b| { ac.lock().unwrap().push((t, b)); true }
+                move |t, b| {
+                    ac.lock().unwrap().push((t, b));
+                    true
+                }
             }),
             Box::new({
                 let ec = errors.clone();
@@ -276,7 +296,9 @@ mod tests {
             }),
             Box::new({
                 let fc = finished.clone();
-                move || { fc.fetch_add(1, Ordering::SeqCst); }
+                move || {
+                    fc.fetch_add(1, Ordering::SeqCst);
+                }
             }),
         );
         (ctrl, closed, statuses)

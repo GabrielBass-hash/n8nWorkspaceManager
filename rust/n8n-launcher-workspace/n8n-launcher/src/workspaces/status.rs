@@ -63,11 +63,19 @@ const _TONES: &[(WorkspaceState, StatusTone)] = &[
 ];
 
 fn label_for(state: WorkspaceState) -> &'static str {
-    _LABELS.iter().find(|(s, _)| *s == state).map(|(_, l)| *l).unwrap_or("Inconnu")
+    _LABELS
+        .iter()
+        .find(|(s, _)| *s == state)
+        .map(|(_, l)| *l)
+        .unwrap_or("Inconnu")
 }
 
 fn tone_for(state: WorkspaceState) -> StatusTone {
-    _TONES.iter().find(|(s, _)| *s == state).map(|(_, t)| *t).unwrap_or(StatusTone::Neutral)
+    _TONES
+        .iter()
+        .find(|(s, _)| *s == state)
+        .map(|(_, t)| *t)
+        .unwrap_or(StatusTone::Neutral)
 }
 
 /// Return the human-readable French label for *state*.

@@ -3,7 +3,7 @@
 
 use crate::github::GitHubError;
 use reqwest::blocking::{Client, Response};
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, ACCEPT, USER_AGENT};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -18,7 +18,10 @@ impl From<reqwest::Error> for GitHubError {
 
 /// Réduit un chemin ``.github/workflows/x.yml`` à son nom de fichier bare.
 pub fn workflow_name(workflow_file: &str) -> String {
-    workflow_file.rsplitn(2, '/').next().unwrap_or(workflow_file).to_string()
+    workflow_file.rsplit('/')
+        .next()
+        .unwrap_or(workflow_file)
+        .to_string()
 }
 
 /// Construit le chemin d'URL ``owner/repo`` attendu par GitHub.
@@ -63,7 +66,10 @@ impl GitHubClient {
     /// En-têtes envoyés avec chaque requête (auth + version API).
     fn headers(&self) -> HeaderMap {
         let mut headers = HeaderMap::new();
-        headers.insert(ACCEPT, HeaderValue::from_static("application/vnd.github+json"));
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/vnd.github+json"),
+        );
         headers.insert(
             reqwest::header::HeaderName::from_static("x-github-api-version"),
             HeaderValue::from_static("2022-11-28"),
@@ -91,7 +97,7 @@ impl GitHubClient {
         if let Some(b) = body {
             req = req.json(b);
         }
-        let response: Response = req.send().map_err(|e| GitHubError::from(e))?;
+        let response: Response = req.send().map_err(GitHubError::from)?;
 
         let status = response.status();
         if !status.is_success() {
@@ -101,12 +107,10 @@ impl GitHubClient {
             });
         }
 
-        response
-            .json::<Value>()
-            .map_err(|e| GitHubError {
-                status_code: Some(status.as_u16()),
-                message: format!("GitHub a renvoyé un JSON illisible : {e}"),
-            })
+        response.json::<Value>().map_err(|e| GitHubError {
+            status_code: Some(status.as_u16()),
+            message: format!("GitHub a renvoyé un JSON illisible : {e}"),
+        })
     }
 
     /// Requête retournant une liste JSON (top-level array).
@@ -129,7 +133,7 @@ impl GitHubClient {
             .request(method.parse::<reqwest::Method>().unwrap(), &url)
             .headers(self.headers())
             .send()
-            .map_err(|e| GitHubError::from(e))?;
+            .map_err(GitHubError::from)?;
 
         let status = response.status();
         if !status.is_success() {
@@ -139,7 +143,7 @@ impl GitHubClient {
             });
         }
 
-        response.text().map_err(|e| GitHubError::from(e))
+        response.text().map_err(GitHubError::from)
     }
 
     /// Requête dont le succès ne transporte pas de body (dispatch, patch).
@@ -150,7 +154,7 @@ impl GitHubClient {
             .request(method.parse::<reqwest::Method>().unwrap(), &url)
             .headers(self.headers())
             .send()
-            .map_err(|e| GitHubError::from(e))?;
+            .map_err(GitHubError::from)?;
 
         let status = response.status();
         if !(status.is_success() || status.as_u16() == 202 || status.as_u16() == 204) {
@@ -212,7 +216,9 @@ pub fn create_repo(
 
     let mut body = serde_json::json!({"name": name, "private": private});
     if let Some(desc) = description {
-        body.as_object_mut().unwrap().insert("description".to_string(), Value::String(desc.to_string()));
+        body.as_object_mut()
+            .unwrap()
+            .insert("description".to_string(), Value::String(desc.to_string()));
     }
     let _: Value = client.request_json("POST", &path, Some(&body))?;
     Ok(format!("https://github.com/{account}/{name}.git"))
@@ -323,11 +329,10 @@ pub fn dispatch_workflow(
 ) -> Result<(), GitHubError> {
     let workflow_id = urlencoding::encode(&workflow_name(workflow_file)).to_string();
     let mut payload = serde_json::json!({"ref": ref_});
-    if let Some(inputs) = inputs {
-        if let Some(obj) = payload.as_object_mut() {
+    if let Some(inputs) = inputs
+        && let Some(obj) = payload.as_object_mut() {
             obj.insert("inputs".to_string(), inputs.clone());
         }
-    }
     let _: Value = client.request_json(
         "POST",
         &format!(
@@ -357,7 +362,10 @@ pub fn set_default_branch(
 
 /// Construit un message lisible à partir d'une réponse GitHub non-2xx.
 fn error_message(response: &Response) -> String {
-    let base = format!("GitHub a refusé la requête (HTTP {})", response.status().as_u16());
+    let base = format!(
+        "GitHub a refusé la requête (HTTP {})",
+        response.status().as_u16()
+    );
     base
 }
 

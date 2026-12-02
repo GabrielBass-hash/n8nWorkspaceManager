@@ -84,16 +84,13 @@ where
     // Non-blocking acquire; if it fails, still proceed (best effort).
     let _ = lock.acquire(false, false);
     let result = f();
-    let _ = lock.release();
+    lock.release();
     result
 }
 
 /// Return True if *path* is inside a git repository.
 pub fn git_is_repo(path: &Path) -> bool {
-    match run_git_no_check(&["rev-parse", "--git-dir"], path, 30) {
-        Ok(output) => !output.trim().is_empty() || true, // rev-parse returns 0 even with empty output on success
-        Err(_) => false,
-    }
+    run_git_no_check(&["rev-parse", "--git-dir"], path, 30).is_ok()
 }
 
 /// Probe a repository's display-relevant state.
@@ -135,7 +132,12 @@ fn _configure_repo_identity(path: &Path) {
     let _ = run_git_no_check(&["config", "--get", "user.email"], path, 30);
     // Best-effort: set launcher identity if missing
     let _ = run_git(&["config", "user.name", LAUNCHER_GIT_NAME], path, false, 30);
-    let _ = run_git(&["config", "user.email", LAUNCHER_GIT_EMAIL], path, false, 30);
+    let _ = run_git(
+        &["config", "user.email", LAUNCHER_GIT_EMAIL],
+        path,
+        false,
+        30,
+    );
 }
 
 /// Apply the launcher's default ignore rules to *path*'s repository.
@@ -153,10 +155,7 @@ pub fn ensure_local_excludes(path: &Path) {
     } else {
         "\n"
     };
-    let _ = std::fs::write(
-        &excludes,
-        format!("{existing}{separator}{EXCLUDE_BODY}"),
-    );
+    let _ = std::fs::write(&excludes, format!("{existing}{separator}{EXCLUDE_BODY}"));
 }
 
 /// Clone a remote repository into *dest*.
@@ -220,12 +219,13 @@ pub fn git_has_unpushed_commits(path: &Path) -> bool {
 /// Return an env dict making git authenticate with *key_path* over SSH.
 pub fn git_ssh_env(key_path: &str, port: Option<u16>) -> std::collections::HashMap<String, String> {
     let mut command = "ssh -o IdentitiesOnly=yes".to_string();
-    if let Some(p) = port {
-        if p != 22 {
+    if let Some(p) = port
+        && p != 22 {
             command.push_str(&format!(" -p {p}"));
         }
-    }
-    command.push_str(&format!(" -i {key_path} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"));
+    command.push_str(&format!(
+        " -i {key_path} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+    ));
     let mut env = std::collections::HashMap::new();
     env.insert("GIT_SSH_COMMAND".to_string(), command);
     env
@@ -264,19 +264,18 @@ pub fn git_seed_remote(
 ) -> Result<(), GitError> {
     let branch = match git_current_branch(path) {
         Some(b) => b,
-        None => return Err(GitError("can't seed remote: repository has no active branch".to_string())),
+        None => {
+            return Err(GitError(
+                "can't seed remote: repository has no active branch".to_string(),
+            ));
+        }
     };
 
     let head = run_git_no_check(&["rev-parse", "--verify", "HEAD"], path, 30);
     if head.map(|h| h.trim().is_empty()).unwrap_or(true) {
         git_add(path, &[]);
         let msg = message.unwrap_or("n8n-launcher: initial");
-        let _ = run_git(
-            &["commit", "--allow-empty", "-m", msg],
-            path,
-            true,
-            30,
-        );
+        let _ = run_git(&["commit", "--allow-empty", "-m", msg], path, true, 30);
     }
 
     let tokenized = tokenize_remote_url(remote_url, token)?;
@@ -287,7 +286,9 @@ pub fn git_seed_remote(
 /// Embed *token* into an HTTPS remote URL for a single git invocation.
 pub fn tokenize_remote_url(remote_url: &str, token: &str) -> Result<String, GitError> {
     if !remote_url.starts_with("https://") {
-        return Err(GitError("remote URL must be https to be used with a token".to_string()));
+        return Err(GitError(
+            "remote URL must be https to be used with a token".to_string(),
+        ));
     }
     Ok(remote_url.replacen("https://", &format!("https://{token}@"), 1))
 }
@@ -342,10 +343,7 @@ pub fn git_has_remote(path: &Path) -> bool {
 
 /// Make *branch* the active branch, creating it when needed.
 pub fn ensure_workspace_branch(path: &Path, branch: &str) -> Option<String> {
-    let current = match git_current_branch(path) {
-        Some(c) => c,
-        None => return None,
-    };
+    let current = git_current_branch(path)?;
     if current.is_empty() {
         return None;
     }
@@ -362,7 +360,7 @@ pub fn ensure_workspace_branch(path: &Path, branch: &str) -> Option<String> {
     // Create new branch
     let _ = run_git(&["checkout", "-b", branch], path, true, 30);
     if git_has_remote(path) {
-        let _ = git_push(path);
+        git_push(path);
     }
     Some(branch.to_string())
 }
@@ -373,11 +371,7 @@ pub fn git_remote_url(path: &Path, name: Option<&str>) -> Option<String> {
     match run_git_no_check(&["remote", "get-url", name], path, 30) {
         Ok(output) => {
             let url = output.trim().to_string();
-            if url.is_empty() {
-                None
-            } else {
-                Some(url)
-            }
+            if url.is_empty() { None } else { Some(url) }
         }
         _ => None,
     }
@@ -411,11 +405,7 @@ pub fn git_current_branch(path: &Path) -> Option<String> {
     match run_git_no_check(&["symbolic-ref", "--short", "HEAD"], path, 30) {
         Ok(output) => {
             let s = output.trim().to_string();
-            if s.is_empty() {
-                None
-            } else {
-                Some(s)
-            }
+            if s.is_empty() { None } else { Some(s) }
         }
         Err(_) => None,
     }
