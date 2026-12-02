@@ -232,6 +232,8 @@ pub struct LauncherState {
     pub window_id: Option<iced::window::Id>,
     /// Instant du dernier clic souris (détection double-clic sur l'espace vide).
     pub last_click: Option<Instant>,
+    /// Dernier id de carte cliqué + instant (détection double-clic sur une carte).
+    pub last_card_click: Option<(String, Instant)>,
 }
 
 impl Default for LauncherState {
@@ -250,6 +252,7 @@ impl Default for LauncherState {
             notice: None,
             window_id: None,
             last_click: None,
+            last_card_click: None,
         }
     }
 }
@@ -619,6 +622,17 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                 }
             }
             return iced::Task::none();
+        }
+        WorkspaceMessage::CardClicked(id) => {
+            // Double-clic sur une carte : lancer le workspace.
+            let now = Instant::now();
+            if let Some((last_id, last_time)) = &state.last_card_click {
+                if last_id == &id && now.duration_since(*last_time) <= Duration::from_millis(300) {
+                    state.last_card_click = None;
+                    return open_workspace(state, id);
+                }
+            }
+            state.last_card_click = Some((id.clone(), now));
         }
         _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
     }

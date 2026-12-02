@@ -1,7 +1,7 @@
 //! What a card shows and which actions it offers.
 //! Port de `src/n8n_launcher/workspaces/status.py`.
 
-use crate::core::models::{DbMode, Workspace, WorkspaceState};
+use crate::core::models::{Workspace, WorkspaceState};
 
 /// The colour family a status belongs to; the view maps it to a palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,14 +191,9 @@ pub fn card_actions(state: WorkspaceState) -> Vec<CardAction> {
 
 /// Return the one-line sub-title shown under a workspace's name.
 pub fn summary_line(workspace: &Workspace) -> String {
-    let database = if workspace.db.mode == DbMode::MANAGED {
-        "Postgres managé"
-    } else {
-        "sans base locale"
-    };
-    let mut line = format!("Port {} · {}", workspace.port, database);
+    let mut line = String::new();
     if workspace.restart_required {
-        line += " · redémarrage requis";
+        line += "redémarrage requis";
     }
     line
 }
@@ -354,8 +349,7 @@ mod tests {
             ..Default::default()
         };
         let line = summary_line(&workspace);
-        assert!(line.contains("Port 5678"));
-        assert!(line.contains("Postgres managé"));
+        assert!(line.is_empty());
         assert!(!line.contains("redémarrage requis"));
 
         let workspace = Workspace {

@@ -57,6 +57,9 @@ pub enum WorkspaceMessage {
     SubmitRename,
     /// Annuler l'édition du nom en cours.
     CancelRename,
+    /// Clic sur le corps d'une carte (hors nom) : un seul clic mémorise,
+    /// un double-clic lance le workspace.
+    CardClicked(String),
     /// Demander la suppression.
     RequestDelete(String),
     /// Annuler la suppression.
@@ -69,7 +72,6 @@ pub enum WorkspaceMessage {
     UndoWorkspaceOp,
 }
 
-/// Applique un message local (les effets longs sont gérés par `app`).
 /// Applique un message local (les effets longs sont gérés par `app`).
 pub fn update(state: &mut State, message: &WorkspaceMessage) {
     match message {
@@ -85,6 +87,7 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
         }
         WorkspaceMessage::SubmitRename => {}
         WorkspaceMessage::CancelRename => state.reset_edit(),
+        WorkspaceMessage::CardClicked(_) => {}
         WorkspaceMessage::RequestDelete(id) => state.pending_delete = Some(id.clone()),
         WorkspaceMessage::CancelDelete => state.pending_delete = None,
         WorkspaceMessage::ConfirmDelete(_) => state.pending_delete = None,
@@ -297,7 +300,19 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
 
     // Actions (retirées : plus de boutons sur les cartes).
 
-    components::card::<Message>(column![title, badges].spacing(Spacing::LG - 2.0)).into()
+    // Le clic sur le corps de la carte (hors bouton nom) lance le workspace
+    // au double-clic ; le bouton nom interne consomme ses propres clics pour
+    // le renommage et ne remonte pas vers le bouton carte.
+    let body = column![title, badges].spacing(Spacing::LG - 2.0);
+    components::card::<Message>(
+        button(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([Spacing::SM - 2.0, 0.0])
+            .style(components::button::bare_button)
+            .on_press(Message::Workspaces(WorkspaceMessage::CardClicked(ws.id.clone()))),
+    )
+    .into()
 }
 
 fn delete_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
