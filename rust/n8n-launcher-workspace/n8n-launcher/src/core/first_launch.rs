@@ -157,27 +157,54 @@ mod tests {
     }
 
     /// Faux binaire `docker` qui répond OK à `--version` et `info`.
+    /// Retourne le chemin absolu du faux binaire, avec l'extension appropriée
+    /// selon la plateforme (`.bat` sur Windows, rien sur Unix) afin que
+    /// `Command::new` puisse l'exécuter sur chaque OS.
     fn fake_docker(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
         let bindir = tmpdir.path().join("bin");
         std::fs::create_dir_all(&bindir).unwrap();
-        let script = bindir.join("docker");
-        std::fs::write(
-            &script,
-            r#"#!/bin/sh
+
+        #[cfg(target_os = "windows")]
+        {
+            let script = bindir.join("docker.bat");
+            std::fs::write(
+                &script,
+                r#"@echo off
+if "%~1"=="--version" (
+    echo Docker version 20.10.0 (fake)
+    exit /b 0
+)
+if "%~1"=="info" (
+    exit /b 0
+)
+exit /b 1
+"#,
+            )
+            .unwrap();
+            script
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let script = bindir.join("docker");
+            std::fs::write(
+                &script,
+                r#"#!/bin/sh
 if [ "$1" = "--version" ]; then echo "Docker version 20.10.0 (fake)"; exit 0; fi
 if [ "$1" = "info" ]; then exit 0; fi
 exit 1
 "#,
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&script).unwrap().permissions();
-            perms.set_mode(0o755);
-            let _ = std::fs::set_permissions(&script, perms);
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = std::fs::metadata(&script).unwrap().permissions();
+                perms.set_mode(0o755);
+                let _ = std::fs::set_permissions(&script, perms);
+            }
+            script
         }
-        script
     }
 
     #[test]
