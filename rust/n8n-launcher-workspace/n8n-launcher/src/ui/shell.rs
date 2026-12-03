@@ -93,6 +93,10 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
                 &state.workspaces_screen,
                 &state.workspaces,
                 pending_delete(state),
+                &state.workspaces_screen.flipped,
+                &state.git_statuses,
+                &state.recent_errors,
+                state.token_present,
             )
         }
         Screen::WorkspaceDetail => screens::workspace_detail::view(&state.workspace_detail),
@@ -113,6 +117,10 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
         && let Some(overlay) = screens::workspaces::overlay(
             &state.workspaces_screen,
             &state.workspaces,
+            &state.workspaces_screen.flipped,
+            &state.git_statuses,
+            &state.recent_errors,
+            state.token_present,
             pending_delete(state),
         )
     {

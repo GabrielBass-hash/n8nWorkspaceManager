@@ -54,6 +54,27 @@ pub struct ServerStatus {
     pub last_execution: Option<String>,
 }
 
+/// État Git synthétique affiché au dos d'une carte workspace.
+///
+/// Tous les champs sont dérivés d'une sonde git locale synchrone (même modèle
+/// que `app::open_detail`) : le flip de la carte doit être instantané, sans
+/// attendre une requête Docker ou réseau.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitCardStatus {
+    /// Dépôt git présent sur le dossier de workflows.
+    pub initialized: bool,
+    /// Remote `origin` configuré (ou URL distante stockée dans la config).
+    pub remote: bool,
+    /// Branche courante est `dev`.
+    pub branch_dev: bool,
+    /// Working tree sale.
+    pub dirty: bool,
+    /// Commits en avance sur l'amont.
+    pub ahead: i32,
+    /// Commits en retard sur l'amont.
+    pub behind: i32,
+}
+
 /// Retourne une copie de *value* dans laquelle tout jeton potentiel a été
 /// masqué, pour qu'un `Debug` ne puisse pas révéler de secret.
 ///
@@ -242,5 +263,32 @@ mod tests {
         assert!(CiStatus::default().enabled.is_none());
         assert!(DbStatus::default().pending_migrations.is_none());
         assert!(ServerStatus::default().reachable.is_none());
+    }
+
+    #[test]
+    fn git_card_status_default() {
+        let status = GitCardStatus::default();
+        assert!(!status.initialized);
+        assert!(!status.remote);
+        assert!(!status.branch_dev);
+        assert!(!status.dirty);
+        assert_eq!(status.ahead, 0);
+        assert_eq!(status.behind, 0);
+    }
+
+    #[test]
+    fn git_card_status_equality() {
+        let a = GitCardStatus {
+            initialized: true,
+            remote: true,
+            branch_dev: true,
+            dirty: false,
+            ahead: 3,
+            behind: 2,
+        };
+        assert_eq!(a, a.clone());
+        let mut c = a.clone();
+        c.dirty = true;
+        assert_ne!(a, c);
     }
 }

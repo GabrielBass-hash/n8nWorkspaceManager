@@ -14,6 +14,7 @@ use crate::core::models::{Workspace, WorkspaceState};
 use crate::docker::manager::DockerManager;
 use crate::monitoring::events::Event;
 use crate::monitoring::store::EventStore;
+use crate::monitoring::redaction;
 use crate::platform::browser;
 use crate::ui::screens::{
     self, Screen, journal::JournalMessage, settings::SettingsMessage,
@@ -22,6 +23,7 @@ use crate::ui::screens::{
 use crate::workspaces::errors::WorkspaceOpError;
 use crate::workspaces::manager::WorkspaceManager;
 use crate::workspaces::status::WorkspaceAction;
+use crate::workspaces::status_data::GitCardStatus;
 
 pub mod lifecycle;
 pub mod settings;
@@ -150,6 +152,12 @@ pub struct LauncherState {
     /// Processus navigateur en mode app par workspace, pour détecter la
     /// fermeture de la fenêtre n8n (clic sur la croix).
     pub browser_children: HashMap<String, tokio::process::Child>,
+    /// Cache d'état Git par workspace (pour le flip instantané des cartes).
+    pub git_statuses: HashMap<String, GitCardStatus>,
+    /// Dernières erreurs (max 5, level ERROR, redactées) — global pour toutes les cartes.
+    pub recent_errors: Vec<String>,
+    /// Token GitHub présent dans la config (pour l'item « Token » de la checklist).
+    pub token_present: bool,
 }
 
 impl Default for LauncherState {
@@ -171,6 +179,9 @@ impl Default for LauncherState {
             last_click: None,
             last_card_click: None,
             browser_children: HashMap::new(),
+            git_statuses: HashMap::new(),
+            recent_errors: Vec::new(),
+            token_present: false,
         }
     }
 }
@@ -201,6 +212,8 @@ impl LauncherState {
             self.workspaces = manager.list();
         }
         self.status = format!("{} workspace(s)", self.workspaces.len());
+
+        // Token GitHub présent (pour l'item Token de la checklist Git).
         let token_present = self
             .store
             .as_ref()
@@ -208,7 +221,58 @@ impl LauncherState {
             .and_then(|config| config.github_token)
             .map(|token| !token.is_empty())
             .unwrap_or(false);
+        self.token_present = token_present;
         self.settings.token_present = token_present;
+
+        // Dernières erreurs (max 5, level ERROR, redactées).
+        if let Some(monitor) = &self.monitor {
+            if let Ok(events) = monitor.latest_events(50) {
+                self.recent_errors = events
+                    .into_iter()
+                    .filter(|e| e.level == "ERROR" || e.level == "ERREUR")
+                    .map(|e| redaction::redact(&e.message))
+                    .take(5)
+                    .collect();
+            }
+        }
+
+        // Cache d'état Git pour les workspaces qui ont git.enabled.
+        let mut git_statuses = HashMap::new();
+        for ws in &self.workspaces {
+            if ws.git.enabled {
+                if crate::git::manager::git_is_repo(&ws.workflows_dir) {
+                    let parsed = crate::git::manager::git_status(&ws.workflows_dir);
+                    let remote_url = crate::git::manager::git_remote_url(&ws.workflows_dir, None)
+                        .or_else(|| ws.git.remote_url.clone());
+                    git_statuses.insert(
+                        ws.id.clone(),
+                        GitCardStatus {
+                            initialized: true,
+                            remote: remote_url.is_some(),
+                            branch_dev: parsed.branch.as_deref() == Some("dev"),
+                            dirty: parsed.dirty,
+                            ahead: parsed.ahead,
+                            behind: parsed.behind,
+                        },
+                    );
+                } else {
+                    // Pas de dépôt git local, mais git.enabled = true
+                    git_statuses.insert(
+                        ws.id.clone(),
+                        GitCardStatus {
+                            initialized: false,
+                            remote: ws.git.remote_url.is_some(),
+                            branch_dev: ws.git.branch == "dev",
+                            dirty: false,
+                            ahead: 0,
+                            behind: 0,
+                        },
+                    );
+                }
+            }
+        }
+        self.git_statuses = git_statuses;
+
         // Email propriétaire lu une fois, jamais dans `view`.
         if let Some(store) = &self.store
             && let Ok(config) = store.load()

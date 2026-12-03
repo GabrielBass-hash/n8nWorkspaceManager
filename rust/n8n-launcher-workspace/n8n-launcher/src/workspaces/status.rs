@@ -303,9 +303,27 @@ pub fn summary_line(workspace: &Workspace) -> String {
     line
 }
 
+/// Ton de la pastille Git d'une carte face arrière.
+///
+/// Règle unique : un dépôt non initialisé est une erreur ; un dépôt initialisé
+/// mais le working tree sale est une alerte ; un dépôt initialisé avec remote
+/// est actif ; sinon neutre.
+pub fn git_tone(git: &crate::workspaces::status_data::GitCardStatus) -> StatusTone {
+    if !git.initialized {
+        StatusTone::Error
+    } else if git.dirty {
+        StatusTone::Pending
+    } else if git.remote {
+        StatusTone::Active
+    } else {
+        StatusTone::Neutral
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspaces::status_data::GitCardStatus;
 
     #[test]
     fn test_state_label() {
@@ -494,6 +512,41 @@ mod tests {
     fn test_detail_actions_demarrage_desactive() {
         let starting = detail_actions(DetailTab::Git, WorkspaceState::STARTING);
         assert!(starting.iter().all(|a| !a.enabled));
+    }
+
+    #[test]
+    fn test_git_tone_not_initialized() {
+        let git = GitCardStatus::default();
+        assert_eq!(git_tone(&git), StatusTone::Error);
+    }
+
+    #[test]
+    fn test_git_tone_dirty() {
+        let git = GitCardStatus {
+            initialized: true,
+            dirty: true,
+            ..Default::default()
+        };
+        assert_eq!(git_tone(&git), StatusTone::Pending);
+    }
+
+    #[test]
+    fn test_git_tone_active() {
+        let git = GitCardStatus {
+            initialized: true,
+            remote: true,
+            ..Default::default()
+        };
+        assert_eq!(git_tone(&git), StatusTone::Active);
+    }
+
+    #[test]
+    fn test_git_tone_neutral() {
+        let git = GitCardStatus {
+            initialized: true,
+            ..Default::default()
+        };
+        assert_eq!(git_tone(&git), StatusTone::Neutral);
     }
 
     #[test]

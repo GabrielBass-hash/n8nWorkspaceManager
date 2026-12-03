@@ -3,6 +3,8 @@
 //! Découplage total : la vue n'appelle ni manager, ni disque, ni réseau ;
 //! la sélection/filtrage pur est ici, les effets sont émis en `Message`.
 
+use std::collections::{HashMap, HashSet};
+
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Element, Length};
 
@@ -12,6 +14,7 @@ use crate::ui::components;
 use crate::ui::icons::Icon;
 use crate::ui::theme::{self, FontSize, Spacing};
 use crate::workspaces::status::{self, WorkspaceAction};
+use crate::workspaces::status_data::GitCardStatus;
 
 /// État propre à l'écran Workspaces.
 #[derive(Debug, Clone, Default)]
@@ -30,6 +33,10 @@ pub struct State {
     pub last_reversible_op: Option<(WorkspaceAction, String, WorkspaceState)>,
     /// Nom saisi / sample name en cours d'édition.
     pub edit_name: String,
+    /// Ids des cartes actuellement face Git (face arrière affichée).
+    pub flipped: HashSet<String>,
+    /// Ids des cartes dont la section « Erreurs récentes » est ouverte.
+    pub errors_open: HashSet<String>,
 }
 
 impl State {
@@ -72,6 +79,10 @@ pub enum WorkspaceMessage {
     Action(WorkspaceAction, String),
     /// Annuler la dernière opération réversible (stop/start).
     UndoWorkspaceOp,
+    /// Basculer une carte face Git / face avant.
+    ToggleGit(String),
+    /// Ouvrir / replier la section « Erreurs récentes » d'une carte.
+    ToggleGitErrors(String),
 }
 
 /// Applique un message local (les effets longs sont gérés par `app`).
@@ -97,6 +108,20 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
         WorkspaceMessage::Action(_, _) => {}
         WorkspaceMessage::UndoWorkspaceOp => {
             state.last_reversible_op = None;
+        }
+        WorkspaceMessage::ToggleGit(id) => {
+            if state.flipped.contains(id) {
+                state.flipped.remove(id);
+            } else {
+                state.flipped.insert(id.clone());
+            }
+        }
+        WorkspaceMessage::ToggleGitErrors(id) => {
+            if state.errors_open.contains(id) {
+                state.errors_open.remove(id);
+            } else {
+                state.errors_open.insert(id.clone());
+            }
         }
     }
 }
@@ -151,6 +176,10 @@ pub fn view<'a>(
     state: &'a State,
     workspaces: &'a [Workspace],
     pending_delete: Option<(&'a str, &'a str)>,
+    flipped: &'a HashSet<String>,
+    git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
+    recent_errors: &'a [String],
+    token_present: bool,
 ) -> Element<'a, Message> {
     let mut page = column![].spacing(Spacing::LG);
 
@@ -220,7 +249,7 @@ pub fn view<'a>(
         }
     } else {
         let cards: Vec<WorkspaceCard<'a>> = visible.iter().map(|ws| WorkspaceCard { ws }).collect();
-        page = page.push(grid(state, cards));
+        page = page.push(grid(state, cards, flipped, git_statuses, recent_errors, token_present));
     }
 
     let _ = pending_delete; // modale de suppression gérée par `overlay`, hors scrollable
@@ -231,6 +260,10 @@ pub fn view<'a>(
 pub fn overlay<'a>(
     state: &'a State,
     _workspaces: &'a [Workspace],
+    _flipped: &'a HashSet<String>,
+    _git_statuses: &'a HashMap<String, GitCardStatus>,
+    _recent_errors: &'a [String],
+    _token_present: bool,
     pending_delete: Option<(&'a str, &'a str)>,
 ) -> Option<Element<'a, Message>> {
     // Pas de modale de création : la création se fait par une carte inline.
@@ -246,7 +279,14 @@ struct WorkspaceCard<'a> {
 }
 
 /// Grille responsive.
-fn grid<'a>(state: &'a State, cards: Vec<WorkspaceCard<'a>>) -> Element<'a, Message> {
+fn grid<'a>(
+    state: &'a State,
+    cards: Vec<WorkspaceCard<'a>>,
+    flipped: &'a HashSet<String>,
+    git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
+    recent_errors: &'a [String],
+    token_present: bool,
+) -> Element<'a, Message> {
     iced::widget::responsive(move |size: iced::Size| {
         let cols = if size.width < theme::Breakpoint::SINGLE_COLUMN {
             1
@@ -261,7 +301,14 @@ fn grid<'a>(state: &'a State, cards: Vec<WorkspaceCard<'a>>) -> Element<'a, Mess
             let end = (i + cols).min(cards.len());
             let mut r = row![].spacing(Spacing::LG);
             for c in &cards[i..end] {
-                r = r.push(card_view(state, c.ws));
+                r = r.push(card_view(
+                    state,
+                    c.ws,
+                    flipped,
+                    git_statuses,
+                    recent_errors,
+                    token_present,
+                ));
             }
             for _ in (end - i)..cols {
                 r = r.push(Space::new().width(Length::Fill));
@@ -276,7 +323,22 @@ fn grid<'a>(state: &'a State, cards: Vec<WorkspaceCard<'a>>) -> Element<'a, Mess
 }
 
 /// Carte workspace. Le nom est cliquable pour le renommer en ligne.
-fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
+fn card_view<'a>(
+    state: &'a State,
+    ws: &'a Workspace,
+    flipped: &'a HashSet<String>,
+    git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
+    recent_errors: &'a [String],
+    token_present: bool,
+) -> Element<'a, Message> {
+    if flipped.contains(&ws.id) {
+        return card_view_back(state, ws, git_statuses, recent_errors, token_present);
+    }
+    card_view_front(state, ws)
+}
+
+/// Carte face avant : nom, pastille de cycle de vie, bouton Git.
+fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
     let info = status::status_for(ws.state);
 
     // Pilule d'état : toujours une étiquette, jamais un bouton.
@@ -351,14 +413,28 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
         .spacing(Spacing::SM - 2.0)
     };
 
-    let badges = row![components::badge::<Message>(
-        Icon::Git,
-        "Git",
-        ws.git.enabled
-    ),]
-    .spacing(Spacing::SM - 2.0);
+    // Bouton Git : remplace l'ancien badge non cliquable.
+    let git_button: Element<'a, Message> = if ws.git.enabled {
+        button(
+            iced::widget::row![
+                components::icon::<Message>(Icon::Git, 14.0, theme::ACCENT),
+                text("Git").size(FontSize::SM),
+            ]
+            .spacing(Spacing::SM - 1.0)
+            .align_y(iced::alignment::Vertical::Center),
+        )
+        .on_press(Message::Workspaces(WorkspaceMessage::ToggleGit(
+            ws.id.clone(),
+        )))
+        .padding([Spacing::XS, Spacing::SM - 1.0])
+        .style(components::button::bare_button)
+        .into()
+    } else {
+        // Pas de bouton Git si git non activé
+        Space::new().into()
+    };
 
-    // Actions (retirées : plus de boutons sur les cartes).
+    let badges = row![git_button].spacing(Spacing::SM - 2.0);
 
     // Le clic sur le corps de la carte (hors bouton nom) lance le workspace
     // au double-clic ; le bouton nom interne consomme ses propres clics pour
@@ -370,6 +446,106 @@ fn card_view<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Message> {
             .padding([Spacing::SM - 2.0, 0.0])
             .style(components::button::bare_button)
             .on_press(Message::Workspaces(WorkspaceMessage::CardClicked(
+                ws.id.clone(),
+            ))),
+    )
+    .into()
+}
+
+/// Carte face arrière : état Git, checklist de préparation, erreurs récentes.
+fn card_view_back<'a>(
+    state: &'a State,
+    ws: &'a Workspace,
+    git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
+    recent_errors: &'a [String],
+    token_present: bool,
+) -> Element<'a, Message> {
+    let default_git = GitCardStatus::default();
+    let git = git_statuses.get(&ws.id).unwrap_or(&default_git);
+    let tone = status::git_tone(git);
+
+    // Flèche de retour en haut à gauche.
+    let back = button(text("←").size(FontSize::MD))
+        .on_press(Message::Workspaces(WorkspaceMessage::ToggleGit(
+            ws.id.clone(),
+        )))
+        .padding([Spacing::SM, Spacing::MD])
+        .style(theme::ghost_button);
+
+    // Pastille d'état.
+    let label = match git.initialized {
+        true if git.remote => "Git configuré",
+        true => "Git initialisé",
+        false => "Pas de dépôt",
+    };
+    let pill = components::pill::<Message>(label, tone);
+
+    // Checklist de préparation.
+    let check = |label: &'static str, ok: bool| -> Element<'a, Message> {
+        let mark = if ok { "✓" } else { "○" };
+        let color = if ok { theme::SUCCESS } else { theme::MUTED };
+        row![
+            text(mark).size(FontSize::SM).style(theme::colored_text(color)),
+            text(label).size(FontSize::SM),
+        ]
+        .spacing(Spacing::XS)
+        .into()
+    };
+
+    let checklist = column![
+        check("Dépôt initialisé", git.initialized),
+        check("Remote", git.remote),
+        check("Branche dev", git.branch_dev),
+        check("Token", token_present),
+        check("Fichiers propres", !git.dirty),
+    ]
+    .spacing(Spacing::XS);
+
+    // Section repliable des erreurs récentes.
+    let errors_open = state.errors_open.contains(&ws.id);
+    let errors_list = column(
+        recent_errors
+            .iter()
+            .take(5)
+            .enumerate()
+            .map(|(i, err)| {
+                text(format!("{}. {}", i + 1, err))
+                    .size(FontSize::SM)
+                    .style(theme::muted_text)
+                    .into()
+            })
+            .collect::<Vec<_>>(),
+    )
+    .spacing(Spacing::XS);
+
+    let errors_section = if recent_errors.is_empty() {
+        column![text("Aucune erreur récente").size(FontSize::SM).style(theme::muted_text)]
+            .into()
+    } else {
+        errors_list.into()
+    };
+
+    let content = column![
+        back,
+        pill,
+        text("Préparation Git").size(FontSize::MD).style(theme::muted_text),
+        checklist,
+        components::collapsible_section::<Message>(
+            "Erreurs récentes",
+            errors_open,
+            errors_section,
+            Message::Workspaces(WorkspaceMessage::ToggleGitErrors(ws.id.clone())),
+        ),
+    ]
+    .spacing(Spacing::SM);
+
+    // Clic sur le corps face arrière : revenir à la face avant.
+    components::card::<Message>(
+        button(content)
+            .width(Length::Fill)
+            .padding([Spacing::SM - 2.0, 0.0])
+            .style(components::button::bare_button)
+            .on_press(Message::Workspaces(WorkspaceMessage::ToggleGit(
                 ws.id.clone(),
             ))),
     )
@@ -481,5 +657,40 @@ mod tests {
             &WorkspaceMessage::NameChanged("Mon projet".to_string()),
         );
         assert_eq!(state.edit_name, "Mon projet");
+    }
+
+    #[test]
+    fn test_toggle_git_flips_state() {
+        let mut state = State::default();
+        let id = "ws-1".to_string();
+        assert!(!state.flipped.contains(&id));
+        update(&mut state, &WorkspaceMessage::ToggleGit(id.clone()));
+        assert!(state.flipped.contains(&id));
+        update(&mut state, &WorkspaceMessage::ToggleGit(id.clone()));
+        assert!(!state.flipped.contains(&id));
+    }
+
+    #[test]
+    fn test_toggle_git_errors_opens_closes() {
+        let mut state = State::default();
+        let id = "ws-1".to_string();
+        assert!(!state.errors_open.contains(&id));
+        update(&mut state, &WorkspaceMessage::ToggleGitErrors(id.clone()));
+        assert!(state.errors_open.contains(&id));
+        update(&mut state, &WorkspaceMessage::ToggleGitErrors(id.clone()));
+        assert!(!state.errors_open.contains(&id));
+    }
+
+    #[test]
+    fn test_multiple_flipped_independent() {
+        let mut state = State::default();
+        update(&mut state, &WorkspaceMessage::ToggleGit("ws-1".to_string()));
+        update(&mut state, &WorkspaceMessage::ToggleGit("ws-2".to_string()));
+        assert!(state.flipped.contains("ws-1"));
+        assert!(state.flipped.contains("ws-2"));
+        // Toggle one back
+        update(&mut state, &WorkspaceMessage::ToggleGit("ws-1".to_string()));
+        assert!(!state.flipped.contains("ws-1"));
+        assert!(state.flipped.contains("ws-2"));
     }
 }
