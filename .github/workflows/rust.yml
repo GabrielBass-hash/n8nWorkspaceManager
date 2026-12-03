@@ -104,7 +104,7 @@ jobs:
 
       - name: Build release
         working-directory: ${{ env.WORKSPACE_DIR }}
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Copy binary to dist
         working-directory: ${{ env.WORKSPACE_DIR }}
@@ -114,7 +114,18 @@ jobs:
 
       - name: Smoke test --self-test
         working-directory: ${{ env.WORKSPACE_DIR }}
-        run: dist/n8n-launcher --self-test
+        run: |
+          # Le self-test ouvre une fenêtre iced : sur Linux (headless sur CI),
+          # il faut un affichage virtuel (Xvfb) sinon `display_available()` est
+          # faux et le self-test échoue immédiatement. Sur macOS/Windows un
+          # affichage est présent par défaut.
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+            Xvfb :99 -screen 0 1024x768x24 >/dev/null 2>&1 &
+            export DISPLAY=:99
+            sleep 1
+          fi
+          dist/n8n-launcher --self-test
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
