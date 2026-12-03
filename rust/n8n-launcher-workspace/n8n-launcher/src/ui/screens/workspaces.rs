@@ -427,7 +427,7 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
             ws.id.clone(),
         )))
         .padding([Spacing::XS, Spacing::SM - 1.0])
-        .style(components::button::bare_button)
+        .style(components::button::ghost_button)
         .into()
     } else {
         // Pas de bouton Git si git non activé
