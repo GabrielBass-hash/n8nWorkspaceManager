@@ -31,18 +31,19 @@ pub enum WorkspaceAction {
 }
 
 /// Onglet de la fiche détaillée d'un workspace.
+///
+/// L'onglet Git a été retiré : l'état Git s'affiche via le flip de la carte
+/// (bouton Git dans l'en-tête de chaque carte).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailTab {
-    Git,
     Ci,
     Database,
     Server,
 }
 
 impl DetailTab {
-    /// Les quatre onglets, dans l'ordre d'affichage.
-    pub const ALL: [DetailTab; 4] = [
-        DetailTab::Git,
+    /// Les trois onglets, dans l'ordre d'affichage.
+    pub const ALL: [DetailTab; 3] = [
         DetailTab::Ci,
         DetailTab::Database,
         DetailTab::Server,
@@ -51,7 +52,6 @@ impl DetailTab {
     /// Libellé français de l'onglet.
     pub fn label(self) -> &'static str {
         match self {
-            DetailTab::Git => "Git",
             DetailTab::Ci => "CI",
             DetailTab::Database => "Base",
             DetailTab::Server => "Serveur",
@@ -256,11 +256,6 @@ pub fn detail_actions(tab: DetailTab, state: WorkspaceState) -> Vec<CardAction> 
             destructive,
         };
     match tab {
-        DetailTab::Git => vec![
-            action(WorkspaceAction::SyncGit, "Synchroniser", !busy, false),
-            action(WorkspaceAction::PushGit, "Pousser", !busy, false),
-            action(WorkspaceAction::PullGit, "Tirer", !busy, false),
-        ],
         DetailTab::Ci => vec![
             action(WorkspaceAction::EnableCi, "Activer la CI", stopped, false),
             action(
@@ -463,20 +458,10 @@ mod tests {
 
     #[test]
     fn test_detail_tabs_labels() {
-        assert_eq!(DetailTab::ALL.len(), 4);
-        assert_eq!(DetailTab::Git.label(), "Git");
+        assert_eq!(DetailTab::ALL.len(), 3);
         assert_eq!(DetailTab::Ci.label(), "CI");
         assert_eq!(DetailTab::Database.label(), "Base");
         assert_eq!(DetailTab::Server.label(), "Serveur");
-    }
-
-    #[test]
-    fn test_detail_actions_git() {
-        let actions = detail_actions(DetailTab::Git, WorkspaceState::STOPPED);
-        assert_eq!(actions.len(), 3);
-        assert!(actions.iter().all(|a| a.enabled));
-        assert_eq!(actions[0].label, "Synchroniser");
-        assert_eq!(actions[2].action, WorkspaceAction::PullGit);
     }
 
     #[test]
@@ -510,7 +495,7 @@ mod tests {
 
     #[test]
     fn test_detail_actions_demarrage_desactive() {
-        let starting = detail_actions(DetailTab::Git, WorkspaceState::STARTING);
+        let starting = detail_actions(DetailTab::Ci, WorkspaceState::STARTING);
         assert!(starting.iter().all(|a| !a.enabled));
     }
 

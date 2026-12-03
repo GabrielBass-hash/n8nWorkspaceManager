@@ -41,7 +41,7 @@ impl Default for State {
             workspace_id: None,
             workspace_name: String::new(),
             status: WorkspaceState::STOPPED,
-            tab: DetailTab::Git,
+            tab: DetailTab::Ci,
             git: GitStatus::default(),
             ci: CiStatus::default(),
             db: DbStatus::default(),
@@ -108,16 +108,6 @@ fn field<'a>(label: &'a str, value: String) -> Element<'a, Message> {
 /// Corps de l'onglet courant.
 fn body<'a>(state: &'a State) -> Element<'a, Message> {
     match state.tab {
-        DetailTab::Git => column![
-            field("URL distante", show(&state.git.remote_url)),
-            field("Branche", show(&state.git.branch)),
-            field("Modifications locales", show_bool(state.git.dirty)),
-            field("Commits en avance", show_i32(state.git.ahead)),
-            field("Commits en retard", show_i32(state.git.behind)),
-            field("Dernier commit", show(&state.git.last_commit)),
-        ]
-        .spacing(Spacing::XS)
-        .into(),
         DetailTab::Ci => column![
             field("Activée", show_bool(state.ci.enabled)),
             field("Fichier de workflow", show(&state.ci.workflow_file)),
@@ -228,9 +218,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_default_onglet_git() {
+    fn test_default_onglet_ci() {
         let state = State::default();
-        assert_eq!(state.tab, DetailTab::Git);
+        assert_eq!(state.tab, DetailTab::Ci);
         assert!(state.workspace_id.is_none());
     }
 
