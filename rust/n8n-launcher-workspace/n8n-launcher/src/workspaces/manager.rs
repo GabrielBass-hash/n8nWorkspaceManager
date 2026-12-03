@@ -441,26 +441,17 @@ mod tests {
 
         // Première initialisation : crée le dépôt et configure le remote.
         manager.git_init_workspace(&ws, Some(&url)).unwrap();
-        assert_eq!(
-            manager.git_remote_url(&ws).as_deref(),
-            Some(url.as_str())
-        );
+        assert_eq!(manager.git_remote_url(&ws).as_deref(), Some(url.as_str()));
 
         // Deuxième initialisation avec le même remote : doit réussir (idempotent)
         // et ne pas échouer sur « remote origin already exists ».
         manager.git_init_workspace(&ws, Some(&url)).unwrap();
-        assert_eq!(
-            manager.git_remote_url(&ws).as_deref(),
-            Some(url.as_str())
-        );
+        assert_eq!(manager.git_remote_url(&ws).as_deref(), Some(url.as_str()));
 
         // Changer l'URL du remote : doit être mise à jour (set-url).
         let url2 = "https://github.com/user/autre.git".to_string();
         manager.git_init_workspace(&ws, Some(&url2)).unwrap();
-        assert_eq!(
-            manager.git_remote_url(&ws).as_deref(),
-            Some(url2.as_str())
-        );
+        assert_eq!(manager.git_remote_url(&ws).as_deref(), Some(url2.as_str()));
     }
 }
 

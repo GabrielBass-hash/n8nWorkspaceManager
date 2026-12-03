@@ -933,10 +933,7 @@ mod tests {
     fn test_submit_inline_git_config_clears_pending_git_reset() {
         let mut state = State::default();
         // Une réinitialisation Git est en attente pour ce workspace.
-        update(
-            &mut state,
-            &WorkspaceMessage::ResetGit("ws-1".to_string()),
-        );
+        update(&mut state, &WorkspaceMessage::ResetGit("ws-1".to_string()));
         assert_eq!(state.pending_git_reset.as_deref(), Some("ws-1"));
         // L'utilisateur choisit plutôt de créer/pousser le repo :
         // l'attente de réinitialisation doit être levée.

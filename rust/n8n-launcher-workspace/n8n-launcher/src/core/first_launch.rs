@@ -157,7 +157,7 @@ mod tests {
     }
 
     /// Faux binaire `docker` qui répond OK à `--version` et `info`.
-    fn fake_docker_available(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
+    fn fake_docker(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
         let bindir = tmpdir.path().join("bin");
         std::fs::create_dir_all(&bindir).unwrap();
         let script = bindir.join("docker");
@@ -180,58 +180,41 @@ exit 1
         script
     }
 
-    fn with_docker_in_path<F>(_tmpdir: &tempfile::TempDir, script: &std::path::Path, f: F)
-    where
-        F: FnOnce(),
-    {
-        let bindir = script.parent().unwrap();
-        let prev = std::env::var("PATH").unwrap_or_default();
-        let new = if prev.is_empty() {
-            bindir.to_string_lossy().to_string()
-        } else {
-            format!("{}:{}", bindir.display(), prev)
-        };
-        unsafe { std::env::set_var("PATH", &new) };
-        f();
-        unsafe { std::env::set_var("PATH", &prev) };
-    }
-
     #[test]
     fn test_run_first_launch_with_fake_docker() {
         let tmpdir = tempdir().unwrap();
-        let script = fake_docker_available(&tmpdir);
+        let script = fake_docker(&tmpdir);
         let db_path = tmpdir.path().join("launcher.db");
         let store = ConfigStore::new(db_path);
         let work_dir = tmpdir.path().join("work");
 
-        with_docker_in_path(&tmpdir, &script, || {
-            let docker = DockerManager::new("docker");
-            let config = run_first_launch(
-                &store,
-                &docker,
-                "owner@example.com",
-                "Password123",
-                &work_dir,
-            )
-            .unwrap();
-            assert_eq!(config.owner_email, "owner@example.com");
-            assert!(work_dir.exists());
-        });
+        // On passe le chemin absolu du faux binaire (et non pas "docker" via
+        // PATH) afin d'éviter toute course sur la variable d'environnement
+        // PATH entre les tests qui s'exécutent en parallèle.
+        let docker = DockerManager::new(script.to_str().unwrap());
+        let config = run_first_launch(
+            &store,
+            &docker,
+            "owner@example.com",
+            "Password123",
+            &work_dir,
+        )
+        .unwrap();
+        assert_eq!(config.owner_email, "owner@example.com");
+        assert!(work_dir.exists());
     }
 
     #[test]
     fn test_run_first_launch_rejects_bad_password() {
         let tmpdir = tempdir().unwrap();
-        let script = fake_docker_available(&tmpdir);
+        let script = fake_docker(&tmpdir);
         let db_path = tmpdir.path().join("launcher.db");
         let store = ConfigStore::new(db_path);
 
-        with_docker_in_path(&tmpdir, &script, || {
-            let docker = DockerManager::new("docker");
-            let err = run_first_launch(&store, &docker, "owner@example.com", "weak", tmpdir.path())
-                .unwrap_err();
-            assert!(matches!(err, SetupWizardError::InvalidInputs(_)));
-        });
+        let docker = DockerManager::new(script.to_str().unwrap());
+        let err = run_first_launch(&store, &docker, "owner@example.com", "weak", tmpdir.path())
+            .unwrap_err();
+        assert!(matches!(err, SetupWizardError::InvalidInputs(_)));
     }
 
     #[test]
