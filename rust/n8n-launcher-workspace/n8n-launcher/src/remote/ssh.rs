@@ -368,12 +368,15 @@ mod tests {
         }
 
         let prev = std::env::var("PATH").unwrap_or_default();
-        let new_path = format!("{}:{}", bin.display(), prev);
+        // `;` sur Windows, `:` ailleurs.
+        let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
+        let new_path = format!("{}{}{}", bin.display(), sep, prev);
         unsafe { std::env::set_var("PATH", &new_path) };
         f(tmp.path());
         unsafe { std::env::set_var("PATH", &prev) };
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_ssh_operations_with_fake_binary() {
         with_fake_ssh(|_tmp| {
@@ -389,6 +392,7 @@ mod tests {
         });
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_scp_with_fake_binary() {
         with_fake_ssh(|tmp| {

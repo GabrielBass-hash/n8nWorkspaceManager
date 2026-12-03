@@ -360,6 +360,21 @@ pub fn resolve_docker_command() -> String {
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        let extensions = ["", ".exe", ".cmd", ".bat"];
+        for ext in extensions {
+            if let Some(path) = std::env::var_os("PATH") {
+                for dir in std::env::split_paths(&path) {
+                    let candidate = dir.join(format!("docker{ext}"));
+                    if candidate.is_file() {
+                        return candidate.to_string_lossy().to_string();
+                    }
+                }
+            }
+        }
+        return "docker.exe".to_string();
+    }
     if let Ok(path) = std::env::var("PATH") {
         for dir in path.split(':') {
             let candidate = format!("{}/docker", dir);
@@ -540,6 +555,7 @@ exit 1
         script
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_docker_manager_with_fake_docker() {
         let tmpdir = tempfile::tempdir().unwrap();

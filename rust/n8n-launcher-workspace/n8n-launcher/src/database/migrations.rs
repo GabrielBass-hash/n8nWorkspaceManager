@@ -265,6 +265,34 @@ mod tests {
         stdout: &str,
         exit_code: i32,
     ) -> std::path::PathBuf {
+        if cfg!(target_os = "windows") {
+            // Windows ne peut exécuter un script `#!/bin/sh` : on génère un
+            // `.cmd` que `Command` lance directement.
+            let script = dir.join("docker.cmd");
+            fs::write(
+                &script,
+                format!(
+                    r#"@echo off
+if "%~1"=="--version" echo Docker version fake & exit /b 0
+if "%~1"=="info" exit /b 0
+if "%~1"=="compose" (
+  shift
+  :loop
+  if "%~1"=="" goto :end
+  if "%~1"=="exec" (
+    exit /b {exit_code}
+  )
+  shift
+  goto loop
+)
+:end
+exit /b 0
+"#
+                ),
+            )
+            .unwrap();
+            return script;
+        }
         let script = dir.join("docker");
         let stdout_escaped = stdout.replace('\'', "'\\''");
         fs::write(
@@ -336,6 +364,7 @@ exit 0
         assert!(runner.ensure(&ws, &compose).is_ok());
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_ensure_with_fake_docker() {
         let tmp = tempfile::tempdir().unwrap();
@@ -348,6 +377,7 @@ exit 0
         assert!(runner.ensure(&ws, &compose).is_ok());
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_applied_returns_empty_set() {
         let tmp = tempfile::tempdir().unwrap();
