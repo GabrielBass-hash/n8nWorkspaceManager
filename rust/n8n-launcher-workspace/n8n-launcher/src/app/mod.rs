@@ -672,6 +672,60 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             state.last_click = None;
             return open_detail(state, id);
         }
+        WorkspaceMessage::ConfigureGit(_id) => {
+            state.last_click = None;
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+        }
+        WorkspaceMessage::SubmitGitConfig { id, repo_name } => {
+            state.last_click = None;
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+            state.workspaces_screen.busy.insert(id.clone());
+            return workspace_op(state, id, "Configuration Git", move |manager, id| {
+                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                let token = manager.resolve_git_token().ok_or_else(|| WorkspaceOpError::Other("Token GitHub requis".to_string()))?;
+                let remote_url = if let Some(existing) = &ws.git.remote_url {
+                    existing.clone()
+                } else {
+                    // Créer le repo sur GitHub
+                    let client = crate::github::api::GitHubClient::new(&token, 30).map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
+                    crate::github::api::create_repo(&client, &repo_name, true, Some("n8n workflows"), None).map_err(|e| WorkspaceOpError::Other(e.to_string()))?
+                };
+                // Initialiser le dépôt Git avec le remote
+                manager.git_init_workspace(&ws, Some(&remote_url)).map_err(WorkspaceOpError::Other)?;
+                // Push
+                crate::git::manager::git_push(&ws.workflows_dir, Some(&token));
+                Ok(())
+            });
+        }
+        WorkspaceMessage::ResetGit(_id) => {
+            state.last_click = None;
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+        }
+        WorkspaceMessage::ConfirmGitReset(id) => {
+            state.workspaces_screen.busy.insert(id.clone());
+            return workspace_op(state, id, "Réinitialisation Git", move |manager, id| {
+                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                // Supprimer le dossier .git
+                let git_dir = ws.workflows_dir.join(".git");
+                if git_dir.exists() {
+                    std::fs::remove_dir_all(&git_dir).map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
+                }
+                // Mettre à jour la config (git.enabled = false, remote_url = None)
+                manager
+                    .store()
+                    .mutate(|config: &mut crate::core::models::AppConfig| {
+                        if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == id) {
+                            w.git.enabled = false;
+                            w.git.remote_url = None;
+                            w.git.branch = "dev".to_string();
+                            w.git.ci_enabled = false;
+                            w.git.ci_credentials = vec![];
+                        }
+                    })
+                    .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
+                Ok(())
+            });
+        }
         _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
     }
     iced::Task::none()

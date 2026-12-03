@@ -37,6 +37,12 @@ pub struct State {
     pub flipped: HashSet<String>,
     /// Ids des cartes dont la section « Erreurs récentes » est ouverte.
     pub errors_open: HashSet<String>,
+    /// Configuration Git en attente : (workspace_id, repo_name).
+    pub pending_git_config: Option<(String, String)>,
+    /// Confirmation de réinitialisation Git en attente.
+    pub pending_git_reset: Option<String>,
+    /// Nom du repo saisi dans le modal de configuration Git.
+    pub git_config_repo_name: String,
 }
 
 impl State {
@@ -83,6 +89,23 @@ pub enum WorkspaceMessage {
     ToggleGit(String),
     /// Ouvrir / replier la section « Erreurs récentes » d'une carte.
     ToggleGitErrors(String),
+    /// Ouvrir le modal de configuration Git.
+    ConfigureGit(String),
+    /// Remote URL saisi dans le modal de configuration Git.
+    GitConfigRepoNameChanged(String),
+    /// Annuler le modal de configuration Git.
+    CancelGitConfig,
+    /// Valider la configuration Git (lancé depuis le modal).
+    SubmitGitConfig {
+        id: String,
+        repo_name: String,
+    },
+    /// Demander la réinitialisation Git (supprimer .git).
+    ResetGit(String),
+    /// Annuler la confirmation de réinitialisation.
+    CancelGitReset,
+    /// Confirmer la réinitialisation Git.
+    ConfirmGitReset(String),
 }
 
 /// Applique un message local (les effets longs sont gérés par `app`).
@@ -122,6 +145,34 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
             } else {
                 state.errors_open.insert(id.clone());
             }
+        }
+        WorkspaceMessage::ConfigureGit(id) => {
+            state.pending_git_config = Some((id.clone(), String::new()));
+            state.git_config_repo_name.clear();
+        }
+        WorkspaceMessage::GitConfigRepoNameChanged(v) => {
+            state.git_config_repo_name = v.clone();
+            if let Some((_, name)) = state.pending_git_config.as_mut() {
+                *name = v.clone();
+            }
+        }
+        WorkspaceMessage::CancelGitConfig => {
+            state.pending_git_config = None;
+            state.git_config_repo_name.clear();
+        }
+        WorkspaceMessage::SubmitGitConfig { .. } => {
+            // L'action est gérée par `app` via un Task, ici on nettoie juste l'état local
+            state.pending_git_config = None;
+            state.git_config_repo_name.clear();
+        }
+        WorkspaceMessage::ResetGit(id) => {
+            state.pending_git_reset = Some(id.clone());
+        }
+        WorkspaceMessage::CancelGitReset => {
+            state.pending_git_reset = None;
+        }
+        WorkspaceMessage::ConfirmGitReset(_) => {
+            state.pending_git_reset = None;
         }
     }
 }
@@ -259,18 +310,31 @@ pub fn view<'a>(
 /// Modale à empiler hors scrollable (sur un `stack`), si présente.
 pub fn overlay<'a>(
     state: &'a State,
-    _workspaces: &'a [Workspace],
+    workspaces: &'a [Workspace],
     _flipped: &'a HashSet<String>,
     _git_statuses: &'a HashMap<String, GitCardStatus>,
     _recent_errors: &'a [String],
-    _token_present: bool,
+    token_present: bool,
     pending_delete: Option<(&'a str, &'a str)>,
 ) -> Option<Element<'a, Message>> {
-    // Pas de modale de création : la création se fait par une carte inline.
+    // Modale de suppression.
     if let Some((id, name)) = pending_delete {
         return Some(delete_modal(id, name));
     }
-    let _ = state;
+    // Modale de configuration Git.
+    if let Some(pending) = &state.pending_git_config {
+        let id = &pending.0;
+        if let Some(ws) = workspaces.iter().find(|w| w.id == *id) {
+            let has_existing_remote = ws.git.remote_url.is_some();
+            return Some(git_config_modal(ws, state.git_config_repo_name.clone(), token_present, has_existing_remote));
+        }
+    }
+    // Modale de confirmation de réinitialisation Git.
+    if let Some(ref id) = state.pending_git_reset {
+        if let Some(ws) = workspaces.iter().find(|w| w.id == *id) {
+            return Some(git_reset_confirm_modal(ws));
+        }
+    }
     None
 }
 
@@ -474,27 +538,6 @@ fn card_view_back<'a>(
     };
     let pill = components::pill::<Message>(label, tone);
 
-    // Checklist de préparation.
-    let check = |label: &'static str, ok: bool| -> Element<'a, Message> {
-        let mark = if ok { "✓" } else { "○" };
-        let color = if ok { theme::SUCCESS } else { theme::MUTED };
-        row![
-            text(mark).size(FontSize::SM).style(theme::colored_text(color)),
-            text(label).size(FontSize::SM),
-        ]
-        .spacing(Spacing::XS)
-        .into()
-    };
-
-    let checklist = column![
-        check("Dépôt initialisé", git.initialized),
-        check("Remote", git.remote),
-        check("Branche dev", git.branch_dev),
-        check("Token", token_present),
-        check("Fichiers propres", !git.dirty),
-    ]
-    .spacing(Spacing::XS);
-
     // Section repliable des erreurs récentes.
     let errors_open = state.errors_open.contains(&ws.id);
     let errors_list = column(
@@ -519,19 +562,73 @@ fn card_view_back<'a>(
         errors_list.into()
     };
 
-    let content = column![
-        back,
-        pill,
-        text("Préparation Git").size(FontSize::MD).style(theme::muted_text),
-        checklist,
-        components::collapsible_section::<Message>(
-            "Erreurs récentes",
-            errors_open,
-            errors_section,
-            Message::Workspaces(WorkspaceMessage::ToggleGitErrors(ws.id.clone())),
-        ),
-    ]
-    .spacing(Spacing::SM);
+    let content = if !git.initialized {
+        // Git non configuré : afficher un bouton d'action principal.
+        column![
+            back,
+            pill,
+            text("Git n'est pas configuré pour ce workspace.")
+                .size(FontSize::SM)
+                .style(theme::muted_text),
+            text("Les workflows ne sont pas versionnés.")
+                .size(FontSize::SM)
+                .style(theme::muted_text),
+            Space::new().height(Spacing::SM),
+            components::button::primary::<Message>(
+                "Configurer Git…",
+                Message::Workspaces(WorkspaceMessage::ConfigureGit(ws.id.clone())),
+            ),
+            Space::new().height(Spacing::LG),
+            components::collapsible_section::<Message>(
+                "Erreurs récentes",
+                errors_open,
+                errors_section,
+                Message::Workspaces(WorkspaceMessage::ToggleGitErrors(ws.id.clone())),
+            ),
+        ]
+        .spacing(Spacing::SM)
+    } else {
+        // Git configuré : afficher la checklist + bouton de réinitialisation.
+        let check = |label: &'static str, ok: bool| -> Element<'a, Message> {
+            let mark = if ok { "✓" } else { "○" };
+            let color = if ok { theme::SUCCESS } else { theme::MUTED };
+            row![
+                text(mark).size(FontSize::SM).style(theme::colored_text(color)),
+                text(label).size(FontSize::SM),
+            ]
+            .spacing(Spacing::XS)
+            .into()
+        };
+
+        let checklist = column![
+            check("Dépôt initialisé", git.initialized),
+            check("Remote", git.remote),
+            check("Branche dev", git.branch_dev),
+            check("Token", token_present),
+            check("Fichiers propres", !git.dirty),
+        ]
+        .spacing(Spacing::XS);
+
+        column![
+            back,
+            pill,
+            text("Préparation Git").size(FontSize::MD).style(theme::muted_text),
+            checklist,
+            Space::new().height(Spacing::SM),
+            components::button::danger::<Message>(
+                "Réinitialiser Git…",
+                Message::Workspaces(WorkspaceMessage::ResetGit(ws.id.clone())),
+            ),
+            Space::new().height(Spacing::LG),
+            components::collapsible_section::<Message>(
+                "Erreurs récentes",
+                errors_open,
+                errors_section,
+                Message::Workspaces(WorkspaceMessage::ToggleGitErrors(ws.id.clone())),
+            ),
+        ]
+        .spacing(Spacing::SM)
+    };
 
     // Clic sur le corps face arrière : revenir à la face avant.
     components::card::<Message>(
@@ -568,6 +665,106 @@ fn delete_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
                 components::button::danger::<Message>(
                     "Supprimer",
                     Message::Workspaces(WorkspaceMessage::ConfirmDelete(id.to_string()))
+                ),
+            ]
+            .spacing(Spacing::MD - 2.0),
+        ]
+        .spacing(Spacing::LG - 2.0),
+        theme::Modal::CONFIRM_WIDTH,
+    )
+}
+
+/// Modal de configuration Git - demande juste le nom du repo.
+fn git_config_modal<'a>(
+    ws: &'a Workspace,
+    repo_name: String,
+    token_present: bool,
+    has_existing_remote: bool,
+) -> Element<'a, Message> {
+    let warning_text: Element<'a, Message> = if !token_present {
+        text("⚠ Token GitHub requis dans Réglages pour créer/pousser le repo")
+            .size(FontSize::SM - 1.0)
+            .style(theme::colored_text(theme::WARNING))
+            .into()
+    } else {
+        Space::new().height(0).into()
+    };
+
+    let subtitle = if has_existing_remote {
+        "Le remote est déjà configuré. Le repo sera poussé."
+    } else {
+        "Un repo GitHub sera créé automatiquement avec ce nom."
+    };
+
+    components::modal::<Message>(
+        column![
+            row![
+                components::icon::<Message>(Icon::Git, FontSize::TITLE - 4.0, theme::ACCENT),
+                text("Configurer Git").size(FontSize::XL),
+            ]
+            .spacing(Spacing::MD - 2.0),
+            text(format!("Workspace : {}", ws.name))
+                .size(FontSize::MD)
+                .style(theme::muted_text),
+            Space::new().height(Spacing::LG),
+            text(subtitle)
+                .size(FontSize::SM)
+                .style(theme::muted_text),
+            Space::new().height(Spacing::MD),
+            text("Nom du repo GitHub").size(FontSize::SM).style(theme::muted_text),
+            components::input::input(
+                "mon-repo-n8n",
+                &repo_name,
+                |v| Message::Workspaces(WorkspaceMessage::GitConfigRepoNameChanged(v)),
+            )
+            .width(Length::Fill),
+            Space::new().height(Spacing::SM),
+            warning_text,
+            Space::new().height(Spacing::LG),
+            row![
+                components::button::ghost::<Message>(
+                    "Annuler",
+                    Message::Workspaces(WorkspaceMessage::CancelGitConfig)
+                ),
+                components::button::primary::<Message>(
+                    "Configurer",
+                    Message::Workspaces(WorkspaceMessage::SubmitGitConfig {
+                        id: ws.id.clone(),
+                        repo_name: repo_name.trim().to_string(),
+                    }),
+                ),
+            ]
+            .spacing(Spacing::MD - 2.0),
+        ]
+        .spacing(Spacing::LG - 2.0),
+        theme::Modal::CONFIRM_WIDTH,
+    )
+}
+
+/// Modal de confirmation de réinitialisation Git.
+fn git_reset_confirm_modal<'a>(ws: &'a Workspace) -> Element<'a, Message> {
+    components::modal::<Message>(
+        column![
+            row![
+                components::icon::<Message>(Icon::Warning, FontSize::TITLE - 4.0, theme::DANGER),
+                text("Réinitialiser Git ?").size(FontSize::XL),
+            ]
+            .spacing(Spacing::MD - 2.0),
+            text(format!(
+                "Cela supprimera le dépôt Git (.git) de « {} ». L'historique local sera perdu.\nLes workflows exportés dans n8nPipelines/ restent sur le disque.",
+                ws.name
+            ))
+            .size(FontSize::MD)
+            .style(theme::muted_text),
+            Space::new().height(Spacing::SM),
+            row![
+                components::button::ghost::<Message>(
+                    "Annuler",
+                    Message::Workspaces(WorkspaceMessage::CancelGitReset)
+                ),
+                components::button::danger::<Message>(
+                    "Réinitialiser",
+                    Message::Workspaces(WorkspaceMessage::ConfirmGitReset(ws.id.clone()))
                 ),
             ]
             .spacing(Spacing::MD - 2.0),

@@ -822,7 +822,7 @@ impl WorkspaceManager {
     /// `git credential fill`. Le jeton n'est jamais persisté dans
     /// `.git/config` : il n'est inséré que dans l'URL jetable d'un push/pull
     /// (voir `git::manager::tokenize_remote_url`).
-    fn resolve_git_token(&self) -> Option<String> {
+    pub fn resolve_git_token(&self) -> Option<String> {
         let configured = self
             .store
             .load()
