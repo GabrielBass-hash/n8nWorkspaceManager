@@ -13,7 +13,6 @@ use crate::core::config::ConfigStore;
 use crate::core::models::{Workspace, WorkspaceState};
 use crate::docker::manager::DockerManager;
 use crate::monitoring::events::Event;
-use crate::monitoring::redaction;
 use crate::monitoring::store::EventStore;
 use crate::platform::browser;
 use crate::ui::screens::{
@@ -154,10 +153,12 @@ pub struct LauncherState {
     pub browser_children: HashMap<String, tokio::process::Child>,
     /// Cache d'état Git par workspace (pour le flip instantané des cartes).
     pub git_statuses: HashMap<String, GitCardStatus>,
-    /// Dernières erreurs (max 5, level ERROR, redactées) — global pour toutes les cartes.
-    pub recent_errors: Vec<String>,
     /// Token GitHub présent dans la config (pour l'item « Token » de la checklist).
     pub token_present: bool,
+    /// Attente de la fin de `gh auth login` (polling de détection du token).
+    pub awaiting_gh_login: bool,
+    /// Instant de démarrage de l'attente `gh auth login` (pour le timeout).
+    pub gh_login_started: Option<Instant>,
 }
 
 impl Default for LauncherState {
@@ -180,8 +181,9 @@ impl Default for LauncherState {
             last_card_click: None,
             browser_children: HashMap::new(),
             git_statuses: HashMap::new(),
-            recent_errors: Vec::new(),
             token_present: false,
+            awaiting_gh_login: false,
+            gh_login_started: None,
         }
     }
 }
@@ -213,28 +215,16 @@ impl LauncherState {
         }
         self.status = format!("{} workspace(s)", self.workspaces.len());
 
-        // Token GitHub présent (pour l'item Token de la checklist Git).
-        let token_present = self
+        // Token GitHub présent : config du launcher ou `gh auth token`. Ne
+        // consulte volontairement pas `git credential fill` (peut bloquer).
+        let configured = self
             .store
             .as_ref()
             .and_then(|store| store.load().ok())
-            .and_then(|config| config.github_token)
-            .map(|token| !token.is_empty())
-            .unwrap_or(false);
+            .and_then(|config| config.github_token);
+        let token_present = crate::github::auth::github_access_configured(configured.as_deref());
         self.token_present = token_present;
         self.settings.token_present = token_present;
-
-        // Dernières erreurs (max 5, level ERROR, redactées).
-        if let Some(monitor) = &self.monitor
-            && let Ok(events) = monitor.latest_events(50)
-        {
-            self.recent_errors = events
-                .into_iter()
-                .filter(|e| e.level == "ERROR" || e.level == "ERREUR")
-                .map(|e| redaction::redact(&e.message))
-                .take(5)
-                .collect();
-        }
 
         // Cache d'état Git pour les workspaces qui ont git.enabled.
         let mut git_statuses = HashMap::new();
@@ -348,6 +338,10 @@ pub enum Message {
     JournalLoaded(Vec<Event>),
     /// Token enregistré.
     TokenSaved(Result<bool, String>),
+    /// `gh auth login` terminé.
+    GitHubCliLoginFinished(Result<(), String>),
+    /// Vérifier si l'accès GitHub est devenu disponible (polling gh).
+    CheckGitHubAccess,
     /// Clic souris (détection double-clic sur l'espace vide des workspaces).
     MousePressed,
     /// Mises à jour vérifiées.
@@ -525,6 +519,45 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             }
             Err(err) => state.notify(format!("Enregistrement du token impossible : {err}"), true),
         },
+        Message::GitHubCliLoginFinished(result) => {
+            state.awaiting_gh_login = false;
+            state.gh_login_started = None;
+            match result {
+                Ok(()) => {
+                    // Même si gh signale un succès, on revérifie : la config peut
+                    // déjà contenir un token, et `gh auth token` est la source de
+                    // vérité pour `token_present`.
+                    state.refresh();
+                }
+                Err(err) => {
+                    state.notify(format!("Connexion GitHub CLI impossible : {err}"), true);
+                }
+            }
+        }
+        Message::CheckGitHubAccess => {
+            if !state.awaiting_gh_login {
+                return iced::Task::none();
+            }
+            // Timeout de sécurité : on arrête le polling après 3 minutes.
+            let expired = state
+                .gh_login_started
+                .is_some_and(|start| start.elapsed() >= Duration::from_secs(180));
+            if expired {
+                state.awaiting_gh_login = false;
+                state.gh_login_started = None;
+                state.notify(
+                    "Connexion GitHub non détectée. Réessayez ou collez un token.".to_string(),
+                    true,
+                );
+                return iced::Task::none();
+            }
+            state.refresh();
+            if state.token_present {
+                state.awaiting_gh_login = false;
+                state.gh_login_started = None;
+                state.notify("GitHub connecté".to_string(), false);
+            }
+        }
         Message::UpdatesChecked(result) => {
             state.settings.checking_updates = false;
             match result {
@@ -699,6 +732,80 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                     .map_err(|e| e.to_string());
                 Message::TokenSaved(result)
             });
+        }
+        WorkspaceMessage::ConfigureGitHubAccess => {
+            state.last_click = None;
+            // `gh` CLI disponible → device flow web (code copié dans le
+            // presse-papiers, navigateur ouvert, aucun terminal requis). Sinon,
+            // page GitHub « créer un token » pré-remplie.
+            if which::which("gh").is_ok() {
+                state.awaiting_gh_login = true;
+                state.gh_login_started = Some(Instant::now());
+                state.notify(
+                    "Connexion GitHub : suivez les instructions du navigateur".to_string(),
+                    false,
+                );
+                return blocking(|| {
+                    use std::io::Write;
+                    let spawned = std::process::Command::new("gh")
+                        .args([
+                            "auth",
+                            "login",
+                            "--web",
+                            "--clipboard",
+                            "--git-protocol",
+                            "https",
+                            "--skip-ssh-key",
+                            "--scopes",
+                            "repo,workflow,read:org",
+                        ])
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped())
+                        .spawn();
+                    let outcome = spawned.and_then(|mut child| {
+                        // `gh auth login --web` attend un « Entrée » avant
+                        // d'ouvrir le navigateur ; sans terminal on l'envoie
+                        // immédiatement (le code device est déjà copié).
+                        if let Some(mut stdin) = child.stdin.take() {
+                            let _ = stdin.write_all(b"\n");
+                        }
+                        child.wait_with_output()
+                    });
+                    let result = match outcome {
+                        Ok(out) if out.status.success() => Ok(()),
+                        Ok(out) => {
+                            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            Err(if err.is_empty() {
+                                format!("gh auth login a échoué ({})", out.status)
+                            } else {
+                                err
+                            })
+                        }
+                        Err(e) => Err(e.to_string()),
+                    };
+                    Message::GitHubCliLoginFinished(result)
+                });
+            }
+            let url = crate::github::auth::token_creation_url();
+            return blocking(move || match browser::open_url(&url) {
+                Ok(()) => Message::Notice(
+                    "Page GitHub ouverte : créez le token puis collez-le ici.".to_string(),
+                    false,
+                ),
+                Err(err) => {
+                    Message::Notice(format!("Ouverture du navigateur impossible : {err}"), true)
+                }
+            });
+        }
+        WorkspaceMessage::PasteTokenFromClipboard => {
+            state.last_click = None;
+            return iced::clipboard::read().map(|content| {
+                Message::Workspaces(WorkspaceMessage::PasteInlineGitToken(content))
+            });
+        }
+        WorkspaceMessage::PasteInlineGitToken(_) => {
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
         WorkspaceMessage::SubmitInlineGitConfig { id, repo_name } => {
             state.last_click = None;
@@ -927,8 +1034,7 @@ pub fn theme(_state: &LauncherState) -> iced::Theme {
 
 /// Subscription.
 pub fn subscription(state: &LauncherState) -> iced::Subscription<Message> {
-    let _ = state;
-    iced::Subscription::batch([
+    let mut subs = vec![
         iced::time::every(Duration::from_millis(SIGNAL_TICK_MS)).map(|_| Message::Tick),
         iced::window::close_requests().map(|_| Message::CloseRequested),
         iced::event::listen_with(|event, _status, _cache| match event {
@@ -940,7 +1046,13 @@ pub fn subscription(state: &LauncherState) -> iced::Subscription<Message> {
             }
             _ => None,
         }),
-    ])
+    ];
+    // Polling de détection du token pendant `gh auth login` (l'utilisateur
+    // termine le flow web dans le navigateur).
+    if state.awaiting_gh_login {
+        subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::CheckGitHubAccess));
+    }
+    iced::Subscription::batch(subs)
 }
 
 /// Réglages fenêtre.
@@ -1052,7 +1164,15 @@ mod tests {
         };
         state.refresh();
 
-        assert!(!state.settings.token_present);
+        // Sans token configuré, `refresh` délègue à la résolution réelle
+        // (config → `gh auth token` → credential). Le résultat dépend donc de
+        // l'hôte : on asserte la chaîne de résolution et la cohérence avec
+        // l'état de l'écran, pas une valeur absolue.
+        assert_eq!(
+            state.token_present,
+            crate::github::auth::github_access_configured(None)
+        );
+        assert_eq!(state.token_present, state.settings.token_present);
     }
 
     #[test]

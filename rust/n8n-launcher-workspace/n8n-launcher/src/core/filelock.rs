@@ -105,3 +105,71 @@ pub fn acquire_single_instance_lock(lock_dir: &Path) -> Result<FileLock, LockErr
     lock.acquire(false, false)?;
     Ok(lock)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_lock_acquire_release_and_reentrance() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("lockfile");
+        let mut lock = FileLock::new(&path);
+        assert!(lock.acquire(false, false).is_ok());
+        assert_eq!(lock.depth, 1);
+        // Réentrance dans le même processus : incrémente la profondeur.
+        assert!(lock.acquire(false, false).is_ok());
+        assert_eq!(lock.depth, 2);
+        lock.release();
+        assert_eq!(lock.depth, 1);
+        lock.release();
+        assert_eq!(lock.depth, 0);
+        assert!(lock.file.is_none());
+    }
+
+    #[test]
+    fn test_lock_drop_releases() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("lockfile");
+        {
+            let mut lock = FileLock::new(&path);
+            assert!(lock.acquire(false, false).is_ok());
+        } // drop -> release
+        // Un autre verrou sur le même fichier peut être acquis (libéré).
+        let mut lock2 = FileLock::new(&path);
+        assert!(lock2.acquire(false, false).is_ok());
+    }
+
+    #[test]
+    fn test_lock_non_blocking_conflict_between_instances() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("lockfile");
+        let mut lock1 = FileLock::new(&path);
+        assert!(lock1.acquire(false, false).is_ok());
+        // Une deuxième instance distincte ne peut pas prendre le verrou en non-bloquant.
+        let mut lock2 = FileLock::new(&path);
+        assert!(lock2.acquire(false, false).is_err());
+        lock1.release();
+        // Après libération, la deuxième instance peut l'acquérir.
+        assert!(lock2.acquire(false, false).is_ok());
+    }
+
+    #[test]
+    fn test_lock_creates_parent_and_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("sub").join("dir").join("launcher.lock");
+        let mut lock = FileLock::new(&path);
+        assert!(lock.acquire(false, false).is_ok());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn test_acquire_single_instance_lock() {
+        let dir = tempdir().unwrap();
+        let lock = acquire_single_instance_lock(dir.path()).unwrap();
+        assert!(lock.path().ends_with("launcher.lock"));
+        // Le lock doit encore être détenu (pas de release manuelle).
+        assert!(lock.file.is_some());
+    }
+}

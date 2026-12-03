@@ -22,9 +22,7 @@ pub fn pill<Message: Clone + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::{Renderer, Theme};
-
-    type TestElement = Element<'static, (), Theme, Renderer>;
+    use crate::workspaces::status::StatusTone;
 
     #[test]
     fn test_pill_renders_each_tone() {
@@ -34,7 +32,7 @@ mod tests {
             StatusTone::Pending,
             StatusTone::Error,
         ] {
-            let _: iced::Element<'static, ()> = pill("label", tone);
+            let _element: iced::Element<'static, ()> = pill("label", tone);
         }
     }
 }

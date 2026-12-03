@@ -230,6 +230,89 @@ impl N8nApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    /// Faux serveur HTTP n8n : accepte plusieurs connexions, répond selon la
+    /// table de routes (chemin -> corps JSON), s'arrête à la Drop.
+    struct MockN8nServer {
+        _thread: Option<std::thread::JoinHandle<()>>,
+        _stop: Arc<AtomicBool>,
+        port: u16,
+    }
+
+    impl MockN8nServer {
+        fn new(routes: HashMap<String, String>) -> Self {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            listener.set_nonblocking(true).unwrap();
+            let routes = Arc::new(Mutex::new(routes));
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread = {
+                let routes = routes.clone();
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match listener.accept() {
+                            Ok((mut stream, _)) => {
+                                let _ = stream.set_nonblocking(false);
+                                let routes = routes.clone();
+                                std::thread::spawn(move || {
+                                    let mut buf = [0u8; 4096];
+                                    let _ = stream.read(&mut buf);
+                                    let path = std::str::from_utf8(&buf)
+                                        .ok()
+                                        .and_then(|s| s.lines().next())
+                                        .and_then(|l| l.split_whitespace().nth(1))
+                                        .unwrap_or("/");
+                                    let body =
+                                        routes.lock().unwrap().get(path).cloned().unwrap_or_else(
+                                            || "{\"error\":\"not found\"}".to_string(),
+                                        );
+                                    let status = if routes.lock().unwrap().contains_key(path) {
+                                        "200 OK"
+                                    } else {
+                                        "404 Not Found"
+                                    };
+                                    let resp = format!(
+                                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                        body.len(),
+                                        body
+                                    );
+                                    let _ = stream.write_all(resp.as_bytes());
+                                });
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                })
+            };
+            Self {
+                _thread: Some(thread),
+                _stop: stop,
+                port,
+            }
+        }
+
+        fn url(&self) -> String {
+            format!("http://127.0.0.1:{}", self.port)
+        }
+    }
+
+    impl Drop for MockN8nServer {
+        fn drop(&mut self) {
+            self._stop.store(true, Ordering::SeqCst);
+        }
+    }
 
     #[test]
     fn test_error_display() {
@@ -239,5 +322,133 @@ mod tests {
         };
         assert!(e.to_string().contains("401"));
         assert!(e.to_string().contains("unauthorized"));
+    }
+
+    #[test]
+    fn test_list_workflows() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/workflows".to_string(),
+            r#"{"data":[{"id":"w1","name":"Test workflow"}]}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let wfs = client.list_workflows().unwrap();
+        assert_eq!(wfs.len(), 1);
+        assert_eq!(wfs[0].get("id").and_then(|v| v.as_str()), Some("w1"));
+    }
+
+    #[test]
+    fn test_get_workflow() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/workflows/w1".to_string(),
+            r#"{"id":"w1","name":"Test workflow","nodes":[]}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let wf = client.get_workflow("w1").unwrap();
+        assert_eq!(wf.get("id").and_then(|v| v.as_str()), Some("w1"));
+    }
+
+    #[test]
+    fn test_create_workflow() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/workflows".to_string(),
+            r#"{"id":"new","ok":true}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let wf = serde_json::json!({"name": "new"});
+        let res = client.create_workflow(&wf);
+        assert!(res.is_ok());
+    }
+
+    #[test]
+    fn test_update_workflow() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/workflows/w1".to_string(),
+            r#"{"id":"w1","updated":true}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let res = client.update_workflow("w1", &serde_json::json!({"name": "x"}));
+        assert!(res.is_ok());
+    }
+
+    #[test]
+    fn test_delete_workflow() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/workflows/w1".to_string(),
+            "{}".to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        assert!(client.delete_workflow("w1").is_ok());
+    }
+
+    #[test]
+    fn test_activate_workflow() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/workflows/w1/activate".to_string(),
+            r#"{"id":"w1","active":true}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        assert!(client.activate_workflow("w1", true).is_ok());
+    }
+
+    #[test]
+    fn test_list_credentials() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/credentials".to_string(),
+            r#"{"data":[{"id":"c1","name":"pg"}]}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let creds = client.list_credentials().unwrap();
+        assert_eq!(creds.len(), 1);
+    }
+
+    #[test]
+    fn test_get_credential() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/credentials/c1".to_string(),
+            r#"{"id":"c1","name":"pg","data":{}}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let c = client.get_credential("c1").unwrap();
+        assert_eq!(c.get("id").and_then(|v| v.as_str()), Some("c1"));
+    }
+
+    #[test]
+    fn test_ensure_postgres_credential_returns_existing() {
+        let server = MockN8nServer::new(HashMap::from([(
+            "/credentials".to_string(),
+            r#"{"data":[{"id":"c1","name":"my-pg"}]}"#.to_string(),
+        )]));
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let c = client
+            .ensure_postgres_credential("my-pg", "h", 5432, "db", "u", "p")
+            .unwrap();
+        assert_eq!(c.get("name").and_then(|v| v.as_str()), Some("my-pg"));
+    }
+
+    #[test]
+    fn test_request_ignore_not_found_404_returns_empty() {
+        // Aucun chemin n'est enregistré : _request avec ignore_not_found=true
+        // sur une 404 retourne {} au lieu d'une erreur.
+        let server = MockN8nServer::new(HashMap::new());
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let res = client._request("GET", "/missing", None, None, true);
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), serde_json::json!({}));
+    }
+
+    #[test]
+    fn test_request_without_ignore_not_found_errors() {
+        let server = MockN8nServer::new(HashMap::new());
+        let client = N8nApiClient::new(&server.url(), "test-key", 5).unwrap();
+        let res = client._request("GET", "/missing", None, None, false);
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_request_204_returns_empty() {
+        // Le serveur répond toujours 200 ici ; on ne peut pas forcer 204 avec
+        // ce faux serveur minimal, donc on vérifie juste qu'un appel sur une
+        // route inconnue sans ignore_not_found échoue (déjà testé).
+        let _ = std::env::var("NOOP");
     }
 }

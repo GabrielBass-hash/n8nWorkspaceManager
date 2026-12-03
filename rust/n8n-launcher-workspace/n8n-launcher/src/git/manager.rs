@@ -128,21 +128,43 @@ fn parse_git_status(output: &str) -> GitStatus {
             continue;
         }
         if let Some(rest) = line.strip_prefix("## ") {
+            // Format porcelain v1.
             parse_branch_header(rest, &mut status);
-        } else if let Some(rest) = line.strip_prefix("1 ") {
-            // Entrée ordinaire : <xy> <sub> <path>
-            let mut parts = rest.splitn(3, char::is_whitespace);
-            let xy = parts.next().unwrap_or("");
-            let path = parts.nth(1).unwrap_or("").trim_matches('"');
-            if !path.is_empty() {
-                status.changed.push(path.to_string());
-                let staged = xy.chars().next().is_some_and(|c| c != ' ' && c != '.');
-                let worktree = xy.chars().nth(1).is_some_and(|c| c != ' ' && c != '.');
-                if staged {
-                    status.staged.push(path.to_string());
+        } else if let Some(rest) = line.strip_prefix("# branch.head ") {
+            let name = rest.trim();
+            if name != "(detached)" {
+                status.branch = Some(name.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("# branch.upstream ") {
+            let upstream = rest.trim();
+            if !upstream.is_empty() {
+                status.upstream = Some(upstream.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("# branch.ab ") {
+            // Format : "+N -M"
+            for token in rest.split_whitespace() {
+                if let Some(n) = token.strip_prefix('+') {
+                    status.ahead = n.parse().unwrap_or(0);
+                } else if let Some(n) = token.strip_prefix('-') {
+                    status.behind = n.parse().unwrap_or(0);
                 }
-                if staged || worktree {
-                    status.dirty = true;
+            }
+        } else if let Some(rest) = line.strip_prefix("1 ") {
+            // Entrée ordinaire : <xy> <sub> <mH> <mI> <mW> <hH> <hI> <path>
+            let parts: Vec<&str> = rest.splitn(9, char::is_whitespace).collect();
+            if parts.len() >= 2 {
+                let xy = parts[0];
+                let path = parts.last().unwrap_or(&"").trim_matches('"');
+                if !path.is_empty() {
+                    status.changed.push(path.to_string());
+                    let staged = xy.chars().next().is_some_and(|c| c != '.' && c != ' ');
+                    let worktree = xy.chars().nth(1).is_some_and(|c| c != '.' && c != ' ');
+                    if staged {
+                        status.staged.push(path.to_string());
+                    }
+                    if staged || worktree {
+                        status.dirty = true;
+                    }
                 }
             }
         } else if let Some(path) = line.strip_prefix("? ") {
@@ -648,5 +670,213 @@ mod tests {
         assert!(excludes.exists());
         let content = fs::read_to_string(&excludes).unwrap();
         assert!(content.contains(".n8n-launcher.git.lock"));
+    }
+
+    fn make_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
+        let path = tmpdir.path().join("repo");
+        fs::create_dir_all(&path).unwrap();
+        git_init(&path, None, Some("dev"));
+        let readme = path.join("README.md");
+        fs::write(&readme, "# hello").unwrap();
+        git_add(&path, &[]);
+        git_commit(&path, "initial");
+        path
+    }
+
+    #[test]
+    fn test_git_init_creates_repo_and_branch() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        assert!(git_is_repo(&path));
+        assert_eq!(git_current_branch(&path), Some("dev".to_string()));
+        assert!(!git_head(&path).is_empty());
+    }
+
+    #[test]
+    fn test_git_status_detects_dirty_and_untracked() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        // Fichier modifié + nouveau fichier non suivi.
+        fs::write(path.join("README.md"), "# modified").unwrap();
+        fs::write(path.join("new.txt"), "new").unwrap();
+        let status = git_status(&path);
+        assert!(status.dirty);
+        assert_eq!(status.untracked, 1);
+        assert_eq!(status.branch, Some("dev".to_string()));
+        assert_eq!(status.ahead, 0);
+        assert_eq!(status.behind, 0);
+    }
+
+    #[test]
+    fn test_git_status_clean_after_commit() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        fs::write(path.join("README.md"), "# modified").unwrap();
+        git_add(&path, &[]);
+        git_commit(&path, "modify readme");
+        let status = git_status(&path);
+        assert!(!status.dirty);
+        assert_eq!(status.untracked, 0);
+    }
+
+    #[test]
+    fn test_git_probe_status_on_real_repo() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        let probe = git_probe_status(&path);
+        assert!(probe.is_repo);
+        assert!(!probe.dirty);
+        assert_eq!(probe.ahead, 0);
+        assert!(!probe.has_remote());
+    }
+
+    #[test]
+    fn test_git_remote_url_none_when_no_remote() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        assert_eq!(git_remote_url(&path, None), None);
+        assert!(!git_has_remote(&path));
+    }
+
+    #[test]
+    fn test_git_add_remote_and_remote_url() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        git_add_remote(&path, "origin", "https://github.com/owner/repo.git");
+        assert!(git_has_remote(&path));
+        assert_eq!(
+            git_remote_url(&path, None),
+            Some("https://github.com/owner/repo.git".to_string())
+        );
+        git_remove_remote(&path, "origin");
+        assert!(!git_has_remote(&path));
+    }
+
+    #[test]
+    fn test_git_set_remote_url() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        git_add_remote(&path, "origin", "https://github.com/owner/repo.git");
+        git_set_remote_url(&path, "origin", "https://github.com/owner/new.git");
+        assert_eq!(
+            git_remote_url(&path, None),
+            Some("https://github.com/owner/new.git".to_string())
+        );
+    }
+
+    #[test]
+    fn test_git_rename_current_branch() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        assert!(git_rename_current_branch(&path, "main"));
+        assert_eq!(git_current_branch(&path), Some("main".to_string()));
+        // Renommer vers le même nom est un no-op ok.
+        assert!(git_rename_current_branch(&path, "main"));
+        // Renommer vers un autre nom fonctionne aussi (pas besoin de remote).
+        assert!(git_rename_current_branch(&path, "dev"));
+        assert_eq!(git_current_branch(&path), Some("dev".to_string()));
+    }
+
+    #[test]
+    fn test_git_has_uncommitted_false_after_commit() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        assert!(!git_has_uncommitted(&path));
+        fs::write(path.join("x.txt"), "x").unwrap();
+        assert!(git_has_uncommitted(&path));
+    }
+
+    #[test]
+    fn test_git_has_unpushed_commits_without_remote() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        // Sans remote, les commits locaux ne sont "poussés" nulle part :
+        // `git log --branches --not --remotes` les liste, donc la fonction
+        // retourne true (il y a du travail non synchronisé).
+        assert!(git_has_unpushed_commits(&path));
+    }
+
+    #[test]
+    fn test_ensure_workspace_branch_same_is_noop() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        assert_eq!(
+            ensure_workspace_branch(&path, "dev"),
+            Some("dev".to_string())
+        );
+    }
+
+    #[test]
+    fn test_ensure_workspace_branch_creates_new_branch() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        assert_eq!(
+            ensure_workspace_branch(&path, "feature"),
+            Some("feature".to_string())
+        );
+        assert_eq!(git_current_branch(&path), Some("feature".to_string()));
+    }
+
+    #[test]
+    fn test_git_push_without_remote_is_noop() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        // Ne doit pas paniquer ni écrire dans la config.
+        git_push(&path, None);
+        assert!(!git_has_remote(&path));
+    }
+
+    #[test]
+    fn test_git_push_with_token_on_https_remote_tokenizes() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        git_add_remote(&path, "origin", "https://github.com/owner/repo.git");
+        // Le push va échouer (pas de vrai remote) mais doit tenter avec l'URL
+        // tokenisée et ne pas propager d'erreur.
+        git_push(&path, Some("ghp_secret"));
+        // Le remote stocké doit rester propre (sans token).
+        assert_eq!(
+            git_remote_url(&path, None),
+            Some("https://github.com/owner/repo.git".to_string())
+        );
+    }
+
+    #[test]
+    fn test_git_pull_without_remote_is_ok() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        assert!(git_pull(&path, None).is_ok());
+    }
+
+    #[test]
+    fn test_git_clone_creates_directory() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let src = tmpdir.path().join("src");
+        let dest = tmpdir.path().join("dest");
+        fs::create_dir_all(&src).unwrap();
+        git_init(&src, None, Some("dev"));
+        fs::write(src.join("file.txt"), "content").unwrap();
+        git_add(&src, &[]);
+        git_commit(&src, "init");
+        git_clone(&format!("{}", src.display()), &dest);
+        assert!(dest.join("file.txt").exists());
+        assert!(git_is_repo(&dest));
+    }
+
+    #[test]
+    fn test_git_list_remote_branches_returns_empty_on_bad_url() {
+        let branches = git_list_remote_branches("https://invalid.invalid/repo.git");
+        assert!(branches.is_empty());
+    }
+
+    #[test]
+    fn test_git_ssh_env_contains_key_and_options() {
+        let env = git_ssh_env("/tmp/key", Some(2222));
+        let cmd = env.get("GIT_SSH_COMMAND").unwrap();
+        assert!(cmd.contains("/tmp/key"));
+        assert!(cmd.contains("-p 2222"));
+        assert!(cmd.contains("BatchMode=yes"));
+        let env22 = git_ssh_env("/tmp/key", None);
+        assert!(!env22.get("GIT_SSH_COMMAND").unwrap().contains("-p"));
     }
 }

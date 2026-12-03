@@ -162,4 +162,11 @@ mod tests {
         let _ = progress_bar::<()>(-0.5);
         let _ = progress_bar::<()>(2.0);
     }
+
+    #[test]
+    fn test_toast_smoke() {
+        let _ = toast::<()>(ToastKind::Info, "hi", None, None);
+        let _ = toast::<()>(ToastKind::Success, "ok", Some(("Annuler", ())), Some(0.5));
+        let _ = toast::<()>(ToastKind::Error, "err", Some(("Retry", ())), Some(1.0));
+    }
 }

@@ -183,3 +183,40 @@ pub fn view<'a>(state: &'a State) -> Element<'a, Message> {
     .spacing(Spacing::LG - 2.0)
     .into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_settings_view_smoke() {
+        let state = State::default();
+        let _ = view(&state);
+    }
+
+    #[test]
+    fn test_settings_view_with_error_and_latest() {
+        let state = State {
+            token_present: true,
+            update_latest: Some("v9.9.9".to_string()),
+            update_error: Some("network".to_string()),
+            updates_open: false,
+            ..Default::default()
+        };
+        let _ = view(&state);
+    }
+
+    #[test]
+    fn test_settings_update_messages() {
+        let mut state = State::default();
+        update(&mut state, &SettingsMessage::TokenChanged("abc".into()));
+        assert_eq!(state.token_input, "abc");
+        update(&mut state, &SettingsMessage::ClearToken);
+        assert!(state.token_input.is_empty());
+        update(&mut state, &SettingsMessage::SignedOnly(false));
+        assert!(!state.signed_only);
+        let open = state.updates_open;
+        update(&mut state, &SettingsMessage::ToggleUpdates);
+        assert_eq!(state.updates_open, !open);
+    }
+}

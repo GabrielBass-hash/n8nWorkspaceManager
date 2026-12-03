@@ -583,6 +583,8 @@ fn sh_quote_str(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
     fn test_parse_version() {
@@ -734,5 +736,200 @@ mod tests {
         assert!(cleanup_stale_in(&target, "Windows"));
         assert!(!old.exists());
         assert!(!cleanup_stale_in(&target, "Linux"));
+    }
+
+    #[test]
+    fn test_release_page_url() {
+        assert_eq!(
+            release_page_url("owner/repo"),
+            "https://github.com/owner/repo/releases/latest"
+        );
+    }
+
+    #[test]
+    fn test_current_version_matches_cargo_pkg_version() {
+        assert!(!current_version().is_empty());
+    }
+
+    #[test]
+    fn test_compatible_asset_darwin() {
+        let release = Release {
+            tag_name: "v1.0.0".to_string(),
+            version: Version {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            assets: vec![
+                Asset {
+                    name: "n8n-launcher-macos.dmg".to_string(),
+                    url: "u".to_string(),
+                    size: 1,
+                },
+                Asset {
+                    name: "n8n-launcher-linux".to_string(),
+                    url: "u".to_string(),
+                    size: 1,
+                },
+            ],
+        };
+        assert_eq!(
+            compatible_asset(&release, Some("Darwin")).unwrap().name,
+            "n8n-launcher-macos.dmg"
+        );
+    }
+
+    #[test]
+    fn test_compatible_asset_windows() {
+        let release = Release {
+            tag_name: "v1.0.0".to_string(),
+            version: Version {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            assets: vec![
+                Asset {
+                    name: "n8n-launcher-windows.exe".to_string(),
+                    url: "u".to_string(),
+                    size: 1,
+                },
+                Asset {
+                    name: "n8n-launcher-linux".to_string(),
+                    url: "u".to_string(),
+                    size: 1,
+                },
+            ],
+        };
+        assert_eq!(
+            compatible_asset(&release, Some("Windows")).unwrap().name,
+            "n8n-launcher-windows.exe"
+        );
+    }
+
+    #[test]
+    fn test_compatible_asset_linux() {
+        let release = Release {
+            tag_name: "v1.0.0".to_string(),
+            version: Version {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            assets: vec![Asset {
+                name: "n8n-launcher-linux".to_string(),
+                url: "u".to_string(),
+                size: 1,
+            }],
+        };
+        assert_eq!(
+            compatible_asset(&release, Some("Linux")).unwrap().name,
+            "n8n-launcher-linux"
+        );
+    }
+
+    #[test]
+    fn test_compatible_asset_unknown_falls_back_to_appimage() {
+        let release = Release {
+            tag_name: "v1.0.0".to_string(),
+            version: Version {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            assets: vec![Asset {
+                name: "n8n-launcher.AppImage".to_string(),
+                url: "u".to_string(),
+                size: 1,
+            }],
+        };
+        assert_eq!(
+            compatible_asset(&release, Some("FreeBSD")).unwrap().name,
+            "n8n-launcher.AppImage"
+        );
+    }
+
+    #[test]
+    fn test_compatible_asset_none_when_no_match() {
+        let release = Release {
+            tag_name: "v1.0.0".to_string(),
+            version: Version {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            assets: vec![Asset {
+                name: "n8n-launcher-macos.dmg".to_string(),
+                url: "u".to_string(),
+                size: 1,
+            }],
+        };
+        assert!(compatible_asset(&release, Some("Linux")).is_none());
+    }
+
+    /// Petit serveur HTTP factice qui répond 200 avec un corps donné sur une
+    /// connexion unique, puis s'arrête.
+    fn serve_once(body: &str) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = body.to_string();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.read(&mut [0u8; 1024]);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn test_download_asset_writes_file_and_reports_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("n8n-launcher.new");
+        let port = serve_once("fake binary content");
+        let progress_calls = AtomicU64::new(0);
+        let result = download_asset_in(
+            &format!("http://127.0.0.1:{port}"),
+            &dest,
+            None,
+            None,
+            Some(&|_| {
+                progress_calls.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        assert!(result.is_ok());
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "fake binary content"
+        );
+        assert!(progress_calls.load(Ordering::SeqCst) > 0);
+    }
+
+    #[test]
+    fn test_download_asset_expected_size_mismatch_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("n8n-launcher.new");
+        let port = serve_once("short");
+        let result = download_asset_in(
+            &format!("http://127.0.0.1:{port}"),
+            &dest,
+            None,
+            Some(999),
+            None,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_fetch_latest_release_network_error() {
+        // Aucun réseau disponible : l'URL GitHub réelle ne se résout pas ou
+        // ne répond pas dans le délai court.
+        let result = fetch_latest_release_with_session("nonexistent/repo", None, 1);
+        assert!(result.is_err());
     }
 }

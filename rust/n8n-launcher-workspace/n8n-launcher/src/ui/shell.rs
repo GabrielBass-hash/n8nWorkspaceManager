@@ -95,7 +95,6 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
                 pending_delete(state),
                 &state.workspaces_screen.flipped,
                 &state.git_statuses,
-                &state.recent_errors,
                 state.token_present,
             )
         }
@@ -119,7 +118,6 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
             &state.workspaces,
             &state.workspaces_screen.flipped,
             &state.git_statuses,
-            &state.recent_errors,
             state.token_present,
             pending_delete(state),
         )

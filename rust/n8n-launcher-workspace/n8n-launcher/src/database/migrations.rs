@@ -257,10 +257,122 @@ pub fn sql_literal(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::models::{DbConfig, DbMode, Workspace};
+    use std::fs;
+
+    fn fake_docker_script(
+        dir: &std::path::Path,
+        stdout: &str,
+        exit_code: i32,
+    ) -> std::path::PathBuf {
+        let script = dir.join("docker");
+        let stdout_escaped = stdout.replace('\'', "'\\''");
+        fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "Docker version fake"; exit 0; fi
+if [ "$1" = "info" ]; then exit 0; fi
+if [ "$1" = "compose" ]; then
+  # find exec
+  for a in "$@"; do
+    if [ "$a" = "exec" ]; then
+      cat > /dev/null
+      printf '%s' '{stdout_escaped}'
+      exit {exit_code}
+    fi
+  done
+  exit 0
+fi
+exit 0
+"#
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&script, perms).unwrap();
+        }
+        script
+    }
+
+    fn managed_workspace(tmp: &std::path::Path) -> Workspace {
+        let mut db = DbConfig::new(DbMode::MANAGED);
+        db.database_name = Some("n8ndata".to_string());
+        db.username = Some("n8nuser".to_string());
+        db.password = Some("secret".to_string());
+        Workspace::new(
+            "ws1".to_string(),
+            "WS".to_string(),
+            tmp.join("ws"),
+            5678,
+            db,
+        )
+    }
 
     #[test]
     fn test_sql_literal_escapes_quotes() {
         assert_eq!(sql_literal("O'Brien"), "'O''Brien'");
         assert_eq!(sql_literal("simple"), "'simple'");
+    }
+
+    #[test]
+    fn test_ensure_noop_when_not_managed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docker = DockerManager::new("docker");
+        let runner = MigrationRunner::new(docker);
+        let ws = Workspace::new(
+            "ws1".to_string(),
+            "WS".to_string(),
+            tmp.path().join("ws"),
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        let compose = tmp.path().join("compose.yaml");
+        fs::write(&compose, "services: {}").unwrap();
+        assert!(runner.ensure(&ws, &compose).is_ok());
+    }
+
+    #[test]
+    fn test_ensure_with_fake_docker() {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = fake_docker_script(tmp.path(), "", 0);
+        let docker = DockerManager::new(script.to_str().unwrap());
+        let runner = MigrationRunner::new(docker);
+        let ws = managed_workspace(tmp.path());
+        let compose = tmp.path().join("compose.yaml");
+        fs::write(&compose, "services: {}").unwrap();
+        assert!(runner.ensure(&ws, &compose).is_ok());
+    }
+
+    #[test]
+    fn test_applied_returns_empty_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = fake_docker_script(tmp.path(), "", 0);
+        let docker = DockerManager::new(script.to_str().unwrap());
+        let runner = MigrationRunner::new(docker);
+        let ws = managed_workspace(tmp.path());
+        let compose = tmp.path().join("compose.yaml");
+        fs::write(&compose, "services: {}").unwrap();
+        let applied = runner.applied(&ws, &compose).unwrap();
+        assert!(applied.is_empty());
+    }
+
+    #[test]
+    fn test_apply_no_migrations_returns_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = fake_docker_script(tmp.path(), "", 0);
+        let docker = DockerManager::new(script.to_str().unwrap());
+        let runner = MigrationRunner::new(docker);
+        let ws = managed_workspace(tmp.path());
+        let compose = tmp.path().join("compose.yaml");
+        fs::write(&compose, "services: {}").unwrap();
+        let migrations_dir = tmp.path().join("migrations");
+        fs::create_dir_all(&migrations_dir).unwrap();
+        let applied = runner.apply(&ws, &migrations_dir, &compose).unwrap();
+        assert!(applied.is_empty());
     }
 }

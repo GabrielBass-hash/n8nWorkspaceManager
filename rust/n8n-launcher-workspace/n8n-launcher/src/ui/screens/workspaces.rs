@@ -35,8 +35,6 @@ pub struct State {
     pub edit_name: String,
     /// Ids des cartes actuellement face Git (face arrière affichée).
     pub flipped: HashSet<String>,
-    /// Ids des cartes dont la section « Erreurs récentes » est ouverte.
-    pub errors_open: HashSet<String>,
     /// Nom de repo saisi par carte dans la config Git inline.
     pub inline_git_repo_names: HashMap<String, String>,
     /// Token GitHub saisi dans la config Git inline (réglage global).
@@ -87,14 +85,18 @@ pub enum WorkspaceMessage {
     UndoWorkspaceOp,
     /// Basculer une carte face Git / face avant.
     ToggleGit(String),
-    /// Ouvrir / replier la section « Erreurs récentes » d'une carte.
-    ToggleGitErrors(String),
     /// Nom du repo modifié dans la config Git inline (par workspace).
     InlineGitRepoNameChanged { id: String, value: String },
     /// Token GitHub modifié dans la config Git inline.
     InlineGitTokenChanged(String),
     /// Enregistrer le token GitHub saisi dans la card.
     SubmitInlineGitToken,
+    /// Configurer GitHub : `gh` CLI si présent, sinon URL pré-remplie.
+    ConfigureGitHubAccess,
+    /// Demander le collage du token depuis le presse-papiers.
+    PasteTokenFromClipboard,
+    /// Contenu du presse-papiers reçu pour le champ token inline.
+    PasteInlineGitToken(Option<String>),
     /// Valider la configuration Git inline.
     SubmitInlineGitConfig { id: String, repo_name: String },
     /// Demander la réinitialisation Git (supprimer .git).
@@ -136,13 +138,6 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
                 state.flipped.insert(id.clone());
             }
         }
-        WorkspaceMessage::ToggleGitErrors(id) => {
-            if state.errors_open.contains(id) {
-                state.errors_open.remove(id);
-            } else {
-                state.errors_open.insert(id.clone());
-            }
-        }
         WorkspaceMessage::InlineGitRepoNameChanged { id, value } => {
             state
                 .inline_git_repo_names
@@ -154,6 +149,17 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
         WorkspaceMessage::SubmitInlineGitToken => {
             // Enregistrement géré par `app` ; la saisie n'est vidée qu'au succès
             // (dans `TokenSaved`) pour ne pas perdre le token en cas d'erreur.
+        }
+        WorkspaceMessage::ConfigureGitHubAccess => {
+            // Décision (gh CLI ou URL pré-remplie) prise par `app`.
+        }
+        WorkspaceMessage::PasteTokenFromClipboard => {
+            // Lecture du presse-papiers gérée par `app` (Task iced).
+        }
+        WorkspaceMessage::PasteInlineGitToken(content) => {
+            if let Some(value) = content {
+                state.inline_git_token_input = value.trim().to_string();
+            }
         }
         WorkspaceMessage::SubmitInlineGitConfig { id, .. } => {
             // L'action est gérée par `app` via un Task, ici on nettoie juste l'état local
@@ -223,7 +229,6 @@ pub fn view<'a>(
     pending_delete: Option<(&'a str, &'a str)>,
     flipped: &'a HashSet<String>,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
-    recent_errors: &'a [String],
     token_present: bool,
 ) -> Element<'a, Message> {
     let mut page = column![].spacing(Spacing::LG);
@@ -294,14 +299,7 @@ pub fn view<'a>(
         }
     } else {
         let cards: Vec<WorkspaceCard<'a>> = visible.iter().map(|ws| WorkspaceCard { ws }).collect();
-        page = page.push(grid(
-            state,
-            cards,
-            flipped,
-            git_statuses,
-            recent_errors,
-            token_present,
-        ));
+        page = page.push(grid(state, cards, flipped, git_statuses, token_present));
     }
 
     let _ = pending_delete; // modale de suppression gérée par `overlay`, hors scrollable
@@ -314,7 +312,6 @@ pub fn overlay<'a>(
     workspaces: &'a [Workspace],
     _flipped: &'a HashSet<String>,
     _git_statuses: &'a HashMap<String, GitCardStatus>,
-    _recent_errors: &'a [String],
     _token_present: bool,
     pending_delete: Option<(&'a str, &'a str)>,
 ) -> Option<Element<'a, Message>> {
@@ -341,7 +338,6 @@ fn grid<'a>(
     cards: Vec<WorkspaceCard<'a>>,
     flipped: &'a HashSet<String>,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
-    recent_errors: &'a [String],
     token_present: bool,
 ) -> Element<'a, Message> {
     iced::widget::responsive(move |size: iced::Size| {
@@ -358,14 +354,7 @@ fn grid<'a>(
             let end = (i + cols).min(cards.len());
             let mut r = row![].spacing(Spacing::LG);
             for c in &cards[i..end] {
-                r = r.push(card_view(
-                    state,
-                    c.ws,
-                    flipped,
-                    git_statuses,
-                    recent_errors,
-                    token_present,
-                ));
+                r = r.push(card_view(state, c.ws, flipped, git_statuses, token_present));
             }
             for _ in (end - i)..cols {
                 r = r.push(Space::new().width(Length::Fill));
@@ -385,11 +374,10 @@ fn card_view<'a>(
     ws: &'a Workspace,
     flipped: &'a HashSet<String>,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
-    recent_errors: &'a [String],
     token_present: bool,
 ) -> Element<'a, Message> {
     if flipped.contains(&ws.id) {
-        return card_view_back(state, ws, git_statuses, recent_errors, token_present);
+        return card_view_back(state, ws, git_statuses, token_present);
     }
     card_view_front(state, ws)
 }
@@ -529,12 +517,11 @@ fn suggest_repo_name(name: &str) -> String {
     }
 }
 
-/// Carte face arrière : état Git, checklist de préparation, erreurs récentes.
+/// Carte face arrière : état Git, checklist de préparation.
 fn card_view_back<'a>(
     state: &'a State,
     ws: &'a Workspace,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
-    recent_errors: &'a [String],
     token_present: bool,
 ) -> Element<'a, Message> {
     let default_git = GitCardStatus::default();
@@ -560,34 +547,6 @@ fn card_view_back<'a>(
         .align_y(iced::alignment::Vertical::Center)
         .spacing(Spacing::SM);
 
-    // Section repliable des erreurs récentes.
-    let errors_open = state.errors_open.contains(&ws.id);
-    let errors_list = column(
-        recent_errors
-            .iter()
-            .take(5)
-            .enumerate()
-            .map(|(i, err)| {
-                text(format!("{}. {}", i + 1, err))
-                    .size(FontSize::SM)
-                    .style(theme::muted_text)
-                    .into()
-            })
-            .collect::<Vec<_>>(),
-    )
-    .spacing(Spacing::XS);
-
-    let errors_section = if recent_errors.is_empty() {
-        column![
-            text("Aucune erreur récente")
-                .size(FontSize::SM)
-                .style(theme::muted_text)
-        ]
-        .into()
-    } else {
-        errors_list.into()
-    };
-
     // Helper pour créer une ligne de checklist.
     let check = |label: &'static str, ok: bool| -> Element<'a, Message> {
         let mark = if ok { "✓" } else { "○" };
@@ -602,46 +561,51 @@ fn card_view_back<'a>(
         .into()
     };
 
-    // Section erreurs récentes (réutilisée dans les 3 cas).
-    let errors_section_content = components::collapsible_section::<Message>(
-        "Erreurs récentes",
-        errors_open,
-        errors_section,
-        Message::Workspaces(WorkspaceMessage::ToggleGitErrors(ws.id.clone())),
-    );
-
     // CAS 1: Token manquant + pas initialisé → UI inline pour configurer token.
     // CAS 2: Token OK + pas initialisé → UI inline pour initialiser repo.
-    // CAS 3: Initialisé → Checklist + reset + erreurs.
+    // CAS 3: Initialisé → Checklist + reset.
     let content = if !git.initialized && !token_present {
-        // CAS 1: Token GitHub manquant → saisie directe du token dans la card.
+        // CAS 1: Token GitHub manquant → configuration en une action (gh CLI
+        // si présent, sinon page GitHub pré-remplie) + repli manuel.
         column![
             header,
             text("Configurer GitHub")
                 .size(FontSize::MD)
                 .style(theme::muted_text),
             Space::new().height(Spacing::XS),
-            text("Un token GitHub est requis pour créer le dépôt et pousser les workflows. Générez-en un sur github.com/settings/tokens (droits `repo`).")
+            text("Un token GitHub est requis pour créer le dépôt et pousser les workflows (droits `repo`, `workflow`, `read:org`).")
                 .size(FontSize::SM)
                 .style(theme::muted_text),
             Space::new().height(Spacing::MD),
-            text("Token GitHub")
+            components::button::primary::<Message>(
+                "Configurer GitHub",
+                Message::Workspaces(WorkspaceMessage::ConfigureGitHubAccess),
+            ),
+            Space::new().height(Spacing::LG),
+            text("Ou collez directement votre token :")
                 .size(FontSize::SM)
                 .style(theme::muted_text),
-            components::input::input(
-                "ghp_…",
-                &state.inline_git_token_input,
-                |v| Message::Workspaces(WorkspaceMessage::InlineGitTokenChanged(v)),
-            )
-            .secure(true)
-            .width(Length::Fill),
+            row![
+                components::input::input(
+                    "ghp_…",
+                    &state.inline_git_token_input,
+                    |v| Message::Workspaces(WorkspaceMessage::InlineGitTokenChanged(v)),
+                )
+                .secure(true)
+                .width(Length::Fill),
+                components::button::ghost::<Message>(
+                    "Coller",
+                    Message::Workspaces(WorkspaceMessage::PasteTokenFromClipboard),
+                ),
+            ]
+            .spacing(Spacing::SM)
+            .align_y(iced::alignment::Vertical::Center),
             Space::new().height(Spacing::SM),
             components::button::primary::<Message>(
                 "Enregistrer le token",
                 Message::Workspaces(WorkspaceMessage::SubmitInlineGitToken),
             ),
             Space::new().height(Spacing::LG),
-            errors_section_content,
         ]
         .spacing(Spacing::SM)
     } else if !git.initialized && token_present {
@@ -705,9 +669,8 @@ fn card_view_back<'a>(
                 }),
             ))
             .push(Space::new().height(Spacing::LG))
-            .push(errors_section_content)
     } else {
-        // CAS 3: Initialisé → Checklist + reset + erreurs.
+        // CAS 3: Initialisé → Checklist + reset.
         let checklist = column![
             check("Dépôt initialisé", git.initialized),
             check("Remote", git.remote),
@@ -729,7 +692,6 @@ fn card_view_back<'a>(
                 Message::Workspaces(WorkspaceMessage::ResetGit(ws.id.clone())),
             ),
             Space::new().height(Spacing::LG),
-            errors_section_content,
         ]
         .spacing(Spacing::SM)
     };
@@ -892,17 +854,6 @@ mod tests {
     }
 
     #[test]
-    fn test_toggle_git_errors_opens_closes() {
-        let mut state = State::default();
-        let id = "ws-1".to_string();
-        assert!(!state.errors_open.contains(&id));
-        update(&mut state, &WorkspaceMessage::ToggleGitErrors(id.clone()));
-        assert!(state.errors_open.contains(&id));
-        update(&mut state, &WorkspaceMessage::ToggleGitErrors(id.clone()));
-        assert!(!state.errors_open.contains(&id));
-    }
-
-    #[test]
     fn test_multiple_flipped_independent() {
         let mut state = State::default();
         update(&mut state, &WorkspaceMessage::ToggleGit("ws-1".to_string()));
@@ -926,6 +877,20 @@ mod tests {
         // Le vidage n'a lieu qu'au succès de l'enregistrement (côté `app`).
         update(&mut state, &WorkspaceMessage::SubmitInlineGitToken);
         assert_eq!(state.inline_git_token_input, "ghp_secret");
+    }
+
+    #[test]
+    fn test_paste_inline_git_token_trims_and_ignores_none() {
+        let mut state = State::default();
+        // Contenu de presse-papiers : espaces/retours à la ligne parasites.
+        update(
+            &mut state,
+            &WorkspaceMessage::PasteInlineGitToken(Some("  ghp_collé\n".to_string())),
+        );
+        assert_eq!(state.inline_git_token_input, "ghp_collé");
+        // Presse-papiers vide / inaccessible : la saisie courante est conservée.
+        update(&mut state, &WorkspaceMessage::PasteInlineGitToken(None));
+        assert_eq!(state.inline_git_token_input, "ghp_collé");
     }
 
     #[test]
@@ -970,5 +935,40 @@ mod tests {
         assert_eq!(suggest_repo_name("  Projet  #1  "), "projet-1");
         assert_eq!(suggest_repo_name("--"), "n8n-workspace");
         assert_eq!(suggest_repo_name(""), "n8n-workspace");
+    }
+
+    #[test]
+    fn test_view_smoke_empty() {
+        let state = State::default();
+        let workspaces: Vec<Workspace> = vec![];
+        let flipped = HashSet::new();
+        let git_statuses = HashMap::new();
+        let _ = view(&state, &workspaces, None, &flipped, &git_statuses, false);
+    }
+
+    #[test]
+    fn test_view_smoke_with_workspace() {
+        let state = State {
+            search: "test".to_string(),
+            ..Default::default()
+        };
+        let ws = Workspace::new(
+            "ws1".to_string(),
+            "Test".to_string(),
+            std::path::PathBuf::from("/tmp/ws"),
+            5678,
+            crate::core::models::DbConfig::new(crate::core::models::DbMode::NONE),
+        );
+        let workspaces = vec![ws];
+        let flipped = HashSet::new();
+        let git_statuses = HashMap::new();
+        let _ = view(
+            &state,
+            &workspaces,
+            Some(("ws1", "Test")),
+            &flipped,
+            &git_statuses,
+            true,
+        );
     }
 }

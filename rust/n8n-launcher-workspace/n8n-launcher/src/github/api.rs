@@ -379,6 +379,91 @@ fn error_message(response: &Response) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    struct MockGitHubServer {
+        _thread: Option<std::thread::JoinHandle<()>>,
+        _stop: Arc<AtomicBool>,
+        port: u16,
+    }
+
+    impl MockGitHubServer {
+        fn new(routes: HashMap<String, (u16, String)>) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            listener.set_nonblocking(true).unwrap();
+            let routes = Arc::new(Mutex::new(routes));
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread = {
+                let routes = routes.clone();
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match listener.accept() {
+                            Ok((mut stream, _)) => {
+                                let _ = stream.set_nonblocking(false);
+                                let routes = routes.clone();
+                                std::thread::spawn(move || {
+                                    let mut buf = [0u8; 8192];
+                                    let _ = stream.read(&mut buf);
+                                    let req = String::from_utf8_lossy(&buf);
+                                    let path = req
+                                        .lines()
+                                        .next()
+                                        .and_then(|l| l.split_whitespace().nth(1))
+                                        .unwrap_or("/");
+                                    let (status, body) =
+                                        routes.lock().unwrap().get(path).cloned().unwrap_or((
+                                            404,
+                                            r#"{"message":"not found"}"#.to_string(),
+                                        ));
+                                    let resp = format!(
+                                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                        body.len(),
+                                        body
+                                    );
+                                    let _ = stream.write_all(resp.as_bytes());
+                                });
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                })
+            };
+            Self {
+                _thread: Some(thread),
+                _stop: stop,
+                port,
+            }
+        }
+
+        fn url(&self) -> String {
+            format!("http://127.0.0.1:{}", self.port)
+        }
+    }
+
+    impl Drop for MockGitHubServer {
+        fn drop(&mut self) {
+            self._stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn client_for(server: &MockGitHubServer) -> GitHubClient {
+        let mut c = GitHubClient::new("tok", 5).unwrap();
+        c.base_url = server.url();
+        c
+    }
 
     #[test]
     fn test_workflow_name() {
@@ -390,5 +475,100 @@ mod tests {
     fn test_repo_url_path() {
         assert_eq!(repo_url_path("owner/repo"), "owner/repo");
         assert_eq!(repo_url_path("my-org/my.repo"), "my-org/my.repo");
+    }
+
+    #[test]
+    fn test_github_owner() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/user".to_string(),
+            (200, r#"{"login":"octocat"}"#.to_string()),
+        )]));
+        let c = client_for(&server);
+        assert_eq!(github_owner(&c).unwrap(), "octocat");
+    }
+
+    #[test]
+    fn test_github_owner_missing_login_errors() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/user".to_string(),
+            (200, r#"{}"#.to_string()),
+        )]));
+        let c = client_for(&server);
+        assert!(github_owner(&c).is_err());
+    }
+
+    #[test]
+    fn test_list_user_repos() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member"
+                .to_string(),
+            (
+                200,
+                r#"[{"name":"repo1","full_name":"o/repo1"},{"name":"repo2"}]"#.to_string(),
+            ),
+        )]));
+        let c = client_for(&server);
+        let repos = list_user_repos(&c).unwrap();
+        assert_eq!(repos.len(), 2);
+    }
+
+    #[test]
+    fn test_list_repo_branches() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/repos/owner/repo/branches?per_page=100".to_string(),
+            (
+                200,
+                r#"[{"name":"main"},{"name":"dev"},{"name":"main"}]"#.to_string(),
+            ),
+        )]));
+        let c = client_for(&server);
+        let branches = list_repo_branches(&c, "owner/repo").unwrap();
+        assert_eq!(branches, vec!["dev", "main"]);
+    }
+
+    #[test]
+    fn test_list_workflow_runs() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/repos/owner/repo/actions/workflows/ci.yml/runs?per_page=20".to_string(),
+            (
+                200,
+                r#"{"workflow_runs":[{"id":1,"status":"completed"}]}"#.to_string(),
+            ),
+        )]));
+        let c = client_for(&server);
+        let runs = list_workflow_runs(&c, "owner/repo", "ci.yml").unwrap();
+        assert_eq!(runs.len(), 1);
+    }
+
+    #[test]
+    fn test_list_workflow_runs_missing_key_errors() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/repos/owner/repo/actions/workflows/ci.yml/runs?per_page=20".to_string(),
+            (200, r#"{}"#.to_string()),
+        )]));
+        let c = client_for(&server);
+        assert!(list_workflow_runs(&c, "owner/repo", "ci.yml").is_err());
+    }
+
+    #[test]
+    fn test_list_run_jobs() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/repos/owner/repo/actions/runs/123/jobs?per_page=100".to_string(),
+            (200, r#"{"jobs":[{"id":1,"name":"build"}]}"#.to_string()),
+        )]));
+        let c = client_for(&server);
+        let jobs = list_run_jobs(&c, "owner/repo", "123").unwrap();
+        assert_eq!(jobs.len(), 1);
+    }
+
+    #[test]
+    fn test_fetch_job_logs() {
+        let server = MockGitHubServer::new(HashMap::from([(
+            "/repos/owner/repo/actions/jobs/1/logs".to_string(),
+            (200, "line1\nline2\n".to_string()),
+        )]));
+        let c = client_for(&server);
+        let logs = fetch_job_logs(&c, "owner/repo", "1").unwrap();
+        assert!(logs.contains("line1"));
     }
 }

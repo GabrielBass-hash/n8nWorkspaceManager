@@ -46,3 +46,14 @@ fn badge_style(_theme: &Theme) -> iced::widget::container::Style {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_badge_smoke() {
+        let _: Element<'static, ()> = badge(Icon::Git, "Git", true);
+        let _: Element<'static, ()> = badge(Icon::Git, "Git", false);
+    }
+}

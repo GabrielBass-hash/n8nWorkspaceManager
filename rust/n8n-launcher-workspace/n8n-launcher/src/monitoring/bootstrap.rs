@@ -39,3 +39,21 @@ fn install_subscriber(store: Arc<EventStore>) {
 pub fn capture_exceptions() {
     // No-op stub
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_capture_exceptions_is_noop() {
+        capture_exceptions();
+    }
+
+    #[test]
+    fn test_bootstrap_logging_returns_store() {
+        // Un subscriber global peut déjà être installé ; bootstrap_logging doit
+        // quand même retourner un store utilisable.
+        let result = bootstrap_logging();
+        assert!(result.is_ok());
+    }
+}

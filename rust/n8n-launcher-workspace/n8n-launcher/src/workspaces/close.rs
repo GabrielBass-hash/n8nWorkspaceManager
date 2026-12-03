@@ -195,4 +195,39 @@ mod tests {
         let seq = CloseSequence::new(&manager, hooks);
         assert!(seq.run());
     }
+
+    #[test]
+    fn test_close_sequence_with_stopped_workspace_runs_hooks() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let base = tmpdir.path();
+        let store = crate::core::config::ConfigStore::new(base.join("launcher.db"));
+        let config = crate::core::models::AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            base.join("work"),
+        );
+        store.save(&config).unwrap();
+        let docker = crate::docker::manager::DockerManager::new("/definitely/missing/docker");
+        let manager = crate::workspaces::manager::WorkspaceManager::new(&store, &docker);
+        let _ws = manager
+            .create("ws", base.join("ws"), None, None, None)
+            .unwrap();
+
+        let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let hooks = CloseHooks {
+            on_progress: Some({
+                let progress = progress.clone();
+                Box::new(move |msg| {
+                    progress.lock().unwrap().push(msg);
+                })
+            }),
+            on_sync_failed: None,
+            on_stop_failed: None,
+            on_push_failed: None,
+        };
+        let seq = CloseSequence::new(&manager, hooks);
+        // Workspace STOPPED, pas de git remote : sync/stop sont best-effort.
+        assert!(seq.run());
+        assert!(!progress.lock().unwrap().is_empty());
+    }
 }

@@ -71,6 +71,41 @@ pub fn resolve_github_token(configured: Option<&str>) -> Option<String> {
     None
 }
 
+/// Vrai si un accès GitHub est disponible : soit un jeton configuré non vide,
+/// soit `gh auth token` qui réussit.
+///
+/// Contrairement à `resolve_github_token`, on n'interroge **pas**
+/// `git credential fill` : cette commande peut bloquer en attendant un helper
+/// interactif, ce qui est inacceptable depuis `refresh()` (appelé sur chaque
+/// action UI). On se limite donc aux deux sources rapides et non interactives.
+pub fn github_access_configured(configured: Option<&str>) -> bool {
+    if configured.is_some_and(|t| !t.trim().is_empty()) {
+        return true;
+    }
+    Command::new("gh")
+        .args(["auth", "token"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|out| {
+            out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+        })
+}
+
+/// URL GitHub pré-remplie pour créer un token personnel classique avec les
+/// scopes nécessaires au launcher.
+///
+/// `repo` couvre la création de dépôt et les push ; `workflow` autorise les
+/// fichiers GitHub Actions générés par `workspaces/ci.rs` ; `read:org` permet
+/// de lister les dépôts d'organisation. Le `description` facilite l'identification
+/// du token dans les réglages GitHub de l'utilisateur.
+pub fn token_creation_url() -> String {
+    "https://github.com/settings/tokens/new\
+     ?scopes=repo,workflow,read:org\
+     &description=n8n-launcher"
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +131,30 @@ mod tests {
     fn test_resolve_github_token_returns_owned_string() {
         let token = resolve_github_token(Some("tok"));
         assert_eq!(token, Some("tok".to_string()));
+    }
+
+    #[test]
+    fn test_github_access_configured_with_token() {
+        // Un jeton configuré non vide suffit, sans dépendre de `gh`/git présents
+        // sur l'hôte de test.
+        assert!(github_access_configured(Some("ghp_configured")));
+    }
+
+    #[test]
+    fn test_github_access_configured_empty_is_safe_without_gh() {
+        // Chaîne vide / None : on retombe sur `gh auth token`. Selon l'hôte le
+        // résultat varie, mais l'appel ne doit jamais paniquer.
+        let _ = github_access_configured(Some(""));
+        let _ = github_access_configured(Some("   "));
+        let _ = github_access_configured(None);
+    }
+
+    #[test]
+    fn test_token_creation_url_contains_scopes_and_description() {
+        let url = token_creation_url();
+        assert!(url.starts_with("https://github.com/settings/tokens/new?"));
+        assert!(url.contains("scopes=repo,workflow,read:org"));
+        assert!(url.contains("description=n8n-launcher"));
+        assert!(!url.contains(char::is_whitespace));
     }
 }

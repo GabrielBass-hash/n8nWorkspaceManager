@@ -372,4 +372,29 @@ mod tests {
         assert_eq!(password_rules("Abcdefgh"), [true, false, true]); // pas de chiffre
         assert_eq!(password_rules("Abcdef12"), [true, true, true]); // tout bon
     }
+
+    #[test]
+    fn test_wizard_view_smoke() {
+        use crate::core::config::ConfigStore;
+        use crate::docker::manager::DockerManager;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(ConfigStore::new(tmp.path().join("launcher.db")));
+        let docker = Arc::new(DockerManager::new("docker"));
+        let state = State {
+            store,
+            docker,
+            email: "a@b.c".to_string(),
+            password: "Password123".to_string(),
+            work_dir: "/tmp".to_string(),
+            error: Some("boom".to_string()),
+            busy: false,
+            form_valid: true,
+            completed: Arc::new(AtomicBool::new(false)),
+            window_id: None,
+        };
+        let _ = view(&state);
+    }
 }

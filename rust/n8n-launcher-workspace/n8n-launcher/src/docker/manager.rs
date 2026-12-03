@@ -459,4 +459,129 @@ mod tests {
         assert!(parse_container_labels(&serde_json::json!("")).is_empty());
         assert!(parse_container_labels(&serde_json::json!(null)).is_empty());
     }
+
+    #[test]
+    fn test_parse_compose_status() {
+        let raw = r#"{"Service":"n8n","State":"running"}
+{"Service":"db","State":"exited"}
+not json line
+"#;
+        let states = parse_compose_status(raw);
+        assert_eq!(states.get("n8n"), Some(&"running".to_string()));
+        assert_eq!(states.get("db"), Some(&"exited".to_string()));
+        assert_eq!(states.len(), 2);
+    }
+
+    #[test]
+    fn test_parse_container_states_groups_by_project() {
+        let raw = r#"{"Labels":{"com.docker.compose.project":"n8n-ws-1","com.docker.compose.service":"n8n"},"State":"running"}
+{"Labels":{"com.docker.compose.project":"n8n-ws-1","com.docker.compose.service":"db"},"State":"exited"}
+{"Labels":{"com.docker.compose.project":"n8n-ws-2","com.docker.compose.service":"n8n"},"State":"running"}
+{"Labels":{},"State":"running"}
+"#;
+        let states = parse_container_states(raw);
+        let p1 = states.get("n8n-ws-1").unwrap();
+        assert_eq!(p1.get("n8n"), Some(&"running".to_string()));
+        assert_eq!(p1.get("db"), Some(&"exited".to_string()));
+        let p2 = states.get("n8n-ws-2").unwrap();
+        assert_eq!(p2.get("n8n"), Some(&"running".to_string()));
+        assert_eq!(states.len(), 2);
+    }
+
+    #[test]
+    fn test_resolve_docker_command_returns_nonempty() {
+        let cmd = resolve_docker_command();
+        assert!(!cmd.is_empty());
+    }
+
+    /// Faux binaire `docker` qui répond aux sous-commandes utilisées par le
+    /// manager, pour tester sans daemon Docker réel.
+    fn fake_docker_script(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
+        let bindir = tmpdir.path().join("bin");
+        std::fs::create_dir_all(&bindir).unwrap();
+        let script = bindir.join("docker");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "Docker version 20.10.0 (fake)"; exit 0; fi
+if [ "$1" = "info" ]; then exit 0; fi
+if [ "$1" = "ps" ]; then
+  echo '{"Labels":{"com.docker.compose.project":"n8n-ws-1","com.docker.compose.service":"n8n"},"State":"running"}'
+  exit 0
+fi
+if [ "$1" = "compose" ]; then
+  shift
+  # Avaler -f <path> / -p <project> / --format <fmt>
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -f|-p|--format) shift 2 ;;
+      *) break ;;
+    esac
+  done
+  case "$1" in
+    ps) echo '{"Service":"n8n","State":"running"}'; exit 0 ;;
+    config) exit 0 ;;
+    up) exit 0 ;;
+    down) exit 0 ;;
+    exec) cat > /dev/null; exit 0 ;;
+  esac
+fi
+exit 1
+"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(&script, perms);
+        }
+        script
+    }
+
+    #[test]
+    fn test_docker_manager_with_fake_docker() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let script = fake_docker_script(&tmpdir);
+        let compose_file = tmpdir.path().join("compose.yaml");
+        std::fs::write(&compose_file, "services:\n  n8n:\n    image: n8n\n").unwrap();
+
+        // Utiliser le chemin absolu du script : pas de mutation de PATH global.
+        let manager = DockerManager::new(script.to_str().unwrap());
+        let status = manager.check_available();
+        assert!(status.available);
+        assert!(manager.is_daemon_ready());
+        assert!(manager.ensure_daemon(Duration::from_secs(1)).is_ok());
+
+        let cs = manager.status("ws-1", &compose_file).unwrap();
+        assert_eq!(cs.returncode, 0);
+        assert!(cs.raw_output.contains("n8n"));
+
+        assert!(manager.validate_compose(&compose_file).is_ok());
+        assert!(manager.up("ws-1", &compose_file).is_ok());
+        assert!(
+            manager
+                .down("ws-1", compose_file.to_str().unwrap(), false)
+                .is_ok()
+        );
+
+        let exec = manager
+            .exec_psql("ws-1", &compose_file, "db", "postgres", "pw", "SELECT 1;")
+            .unwrap();
+        assert_eq!(exec.returncode, 0);
+
+        let states = manager.list_project_states().unwrap();
+        assert_eq!(
+            states.get("n8n-ws-1").and_then(|s| s.get("n8n")),
+            Some(&"running".to_string())
+        );
+    }
+
+    #[test]
+    fn test_docker_manager_check_available_fails_without_docker() {
+        let manager = DockerManager::new("/definitely/missing/docker");
+        assert!(!manager.check_available().available);
+        assert!(!manager.is_daemon_ready());
+    }
 }

@@ -211,4 +211,18 @@ mod update_tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].name, "b");
     }
+
+    #[test]
+    fn test_journal_view_smoke() {
+        let mut state = State {
+            events: vec![
+                crate::monitoring::events::Event::new("a".into(), "info".into(), "msg".into()),
+                crate::monitoring::events::Event::new("b".into(), "error".into(), "msg".into()),
+            ],
+            ..Default::default()
+        };
+        let _ = view(&state);
+        state.level = Some("error".to_string());
+        let _ = view(&state);
+    }
 }

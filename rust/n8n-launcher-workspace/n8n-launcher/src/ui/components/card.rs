@@ -35,3 +35,16 @@ pub fn panel<'a, Message>(
         .width(Length::Fill)
         .style(crate::ui::theme::surface)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::text;
+
+    #[test]
+    fn test_card_smoke() {
+        let _: Container<'static, (), Theme> = card(text("x"));
+        let _: Container<'static, (), Theme> = card_fixed(text("x"), 320.0);
+        let _: Container<'static, (), Theme> = panel(text("x"));
+    }
+}

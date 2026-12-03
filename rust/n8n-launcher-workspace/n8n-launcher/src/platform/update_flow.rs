@@ -323,4 +323,98 @@ mod tests {
         ctrl._confirm_install(std::path::PathBuf::from("/tmp/asset"));
         // finished counter not accessible here; just ensure no panic
     }
+
+    #[test]
+    fn test_offer_declined_pushes_no_event() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let statuses = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ctrl = UpdateController::new(
+            Box::new({
+                let sc = statuses.clone();
+                move |s| sc.lock().unwrap().push(s)
+            }),
+            Box::new({
+                let ac = asked.clone();
+                move |t, _b| {
+                    ac.lock().unwrap().push(t);
+                    false // utilisateur refuse
+                }
+            }),
+            Box::new({
+                let ec = errors.clone();
+                move |t, b| ec.lock().unwrap().push((t, b))
+            }),
+            Box::new({
+                let sc = statuses.clone();
+                move |m, _u| sc.lock().unwrap().push(m)
+            }),
+            Box::new(|_ms, _f| {}),
+            Box::new({
+                let cc = closed.clone();
+                move || cc.load(Ordering::SeqCst)
+            }),
+            Box::new(|| {}),
+        );
+        ctrl._offer(
+            updater::Release {
+                tag_name: "v2.0.0".to_string(),
+                version: updater::parse_version("v2.0.0").unwrap(),
+                assets: vec![updater::Asset {
+                    name: "n8n-launcher-linux".to_string(),
+                    url: "http://example.com/asset".to_string(),
+                    size: 100,
+                }],
+            },
+            updater::Asset {
+                name: "n8n-launcher-linux".to_string(),
+                url: "http://example.com/asset".to_string(),
+                size: 100,
+            },
+        );
+        assert!(!ctrl.has_event());
+        assert!(asked.lock().unwrap().len() == 1); // une offre a été faite
+        assert!(statuses.lock().unwrap().is_empty()); // pas de statut de téléchargement
+    }
+
+    #[test]
+    fn test_download_failure_pushes_error() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ctrl = UpdateController::new(
+            Box::new(|_| {}),
+            Box::new(|_t, _b| true),
+            Box::new({
+                let ec = errors.clone();
+                move |t, b| ec.lock().unwrap().push((t, b))
+            }),
+            Box::new(|_m, _u| {}),
+            Box::new(|_ms, _f| {}),
+            Box::new({
+                let cc = closed.clone();
+                move || cc.load(Ordering::SeqCst)
+            }),
+            Box::new(|| {}),
+        );
+        // URL invalide : le téléchargement doit échouer.
+        ctrl._download(
+            updater::Asset {
+                name: "n8n-launcher-linux".to_string(),
+                url: "http://127.0.0.1:1/nope".to_string(),
+                size: 100,
+            },
+            std::path::PathBuf::from("/tmp/n8n-launcher.new"),
+        );
+        // L'erreur doit avoir été mise en file (drainable).
+        let events = ctrl.drain();
+        assert!(!events.is_empty());
+    }
+
+    #[test]
+    fn test_drain_and_has_event() {
+        let ctrl = make_controller().0;
+        assert!(!ctrl.has_event());
+        assert!(ctrl.drain().is_empty());
+    }
 }

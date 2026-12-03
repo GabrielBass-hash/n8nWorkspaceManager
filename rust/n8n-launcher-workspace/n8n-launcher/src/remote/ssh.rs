@@ -301,4 +301,106 @@ mod tests {
     fn test_write_remote_file_auto_seuil() {
         assert_eq!(LARGE_FILE_THRESHOLD, 1024 * 1024);
     }
+
+    #[test]
+    fn test_validate_remote_path_rejects_empty_and_nul() {
+        assert!(validate_remote_path("").is_err());
+        assert!(validate_remote_path("a\0b").is_err());
+        assert!(validate_remote_path("/ok/path").is_ok());
+    }
+
+    #[test]
+    fn test_chmod_remote_rejects_invalid_mode() {
+        let c = cfg();
+        let err = chmod_remote(&c, "/tmp/file", "not-a-mode").unwrap_err();
+        assert!(err.contains("invalide"));
+    }
+
+    #[test]
+    fn test_mkdir_remote_invalid_path() {
+        let c = cfg();
+        assert!(mkdir_remote(&c, "", true).is_err());
+    }
+
+    #[test]
+    fn test_write_remote_file_invalid_path() {
+        let c = cfg();
+        assert!(write_remote_file(&c, "", "content").is_err());
+    }
+
+    #[test]
+    fn test_write_remote_file_auto_small_content_fails_on_ssh() {
+        let c = cfg();
+        // Petit contenu : passe par write_remote_file -> ssh_run, qui échoue
+        // sans serveur SSH, mais couvre le chemin.
+        let res = write_remote_file_auto(&c, "/tmp/test", "small");
+        assert!(res.is_err());
+    }
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn with_fake_ssh<F>(f: F)
+    where
+        F: FnOnce(&std::path::Path),
+    {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+
+        let ssh = bin.join("ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\n# fake ssh: just succeed\ncat > /dev/null\nexit 0\n",
+        )
+        .unwrap();
+        let scp = bin.join("scp");
+        std::fs::write(&scp, "#!/bin/sh\nexit 0\n").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for p in [&ssh, &scp] {
+                let mut perms = std::fs::metadata(p).unwrap().permissions();
+                perms.set_mode(0o755);
+                std::fs::set_permissions(p, perms).unwrap();
+            }
+        }
+
+        let prev = std::env::var("PATH").unwrap_or_default();
+        let new_path = format!("{}:{}", bin.display(), prev);
+        unsafe { std::env::set_var("PATH", &new_path) };
+        f(tmp.path());
+        unsafe { std::env::set_var("PATH", &prev) };
+    }
+
+    #[test]
+    fn test_ssh_operations_with_fake_binary() {
+        with_fake_ssh(|_tmp| {
+            let c = cfg();
+            assert!(ssh_run(&c, "echo hi").is_ok());
+            assert!(mkdir_remote(&c, "/tmp/x", true).is_ok());
+            assert!(chmod_remote(&c, "/tmp/x", "755").is_ok());
+            assert!(write_remote_file(&c, "/tmp/x", "content").is_ok());
+            assert!(test_connection(&c).is_ok());
+
+            // write_remote_file_auto avec petit contenu passe par write_remote_file.
+            assert!(write_remote_file_auto(&c, "/tmp/x", "small").is_ok());
+        });
+    }
+
+    #[test]
+    fn test_scp_with_fake_binary() {
+        with_fake_ssh(|tmp| {
+            let local = tmp.join("local.txt");
+            std::fs::write(&local, "data").unwrap();
+            let c = cfg();
+            assert!(scp_server(&c, &local, "/remote/file").is_ok());
+            assert!(scp("user@localhost", &local, "/remote/file").is_ok());
+
+            // Gros contenu déclenche le chemin SCP.
+            let big = "x".repeat(LARGE_FILE_THRESHOLD + 10);
+            assert!(write_remote_file_auto(&c, "/remote/big", &big).is_ok());
+        });
+    }
 }
