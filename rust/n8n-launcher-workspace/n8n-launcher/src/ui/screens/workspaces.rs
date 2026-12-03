@@ -369,25 +369,21 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
         ]
         .spacing(Spacing::SM - 2.0)
     } else {
-        // Bouton Git : visible directement dans l'en-tête de la carte (si git.enabled).
-        let git_button: Element<'a, Message> = if ws.git.enabled {
-            button(
-                iced::widget::row![
-                    components::icon::<Message>(Icon::Git, 14.0, theme::ACCENT),
-                    text("Git").size(FontSize::SM),
-                ]
-                .spacing(Spacing::SM - 1.0)
-                .align_y(iced::alignment::Vertical::Center),
-            )
-            .on_press(Message::Workspaces(WorkspaceMessage::ToggleGit(
-                ws.id.clone(),
-            )))
-            .padding([Spacing::XS, Spacing::SM])
-            .style(components::button::ghost_button)
-            .into()
-        } else {
-            Space::new().into()
-        };
+        // Bouton Git : toujours visible dans l'en-tête (permet de configurer Git via le flip).
+        let git_button: Element<'a, Message> = button(
+            iced::widget::row![
+                components::icon::<Message>(Icon::Git, 14.0, theme::ACCENT),
+                text("Git").size(FontSize::SM),
+            ]
+            .spacing(Spacing::SM - 1.0)
+            .align_y(iced::alignment::Vertical::Center),
+        )
+        .on_press(Message::Workspaces(WorkspaceMessage::ToggleGit(
+            ws.id.clone(),
+        )))
+        .padding([Spacing::XS, Spacing::SM])
+        .style(components::button::ghost_button)
+        .into();
 
         column![
             row![
