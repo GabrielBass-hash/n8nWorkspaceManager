@@ -122,19 +122,68 @@ pub fn surface(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Carte : bordure + ombre douce.
+/// Rayon de bordure d'une carte : arrondi sur les angles droits
+/// (haut-droit et bas-droit) seulement ; les angles gauches restent
+/// carrés, le côté gauche étant occupé par la barre d'accent.
+fn card_radius_right() -> iced::border::Radius {
+    iced::border::Radius {
+        top_left: 0.0,
+        top_right: Radius::CARD,
+        bottom_right: Radius::CARD,
+        bottom_left: 0.0,
+    }
+}
+
+/// Carte : bordure + ombre douce. Arrondie uniquement sur la droite.
 pub fn card(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SURFACE)),
         border: iced::Border {
             color: BORDER,
             width: 1.0,
-            radius: Radius::CARD.into(),
+            radius: card_radius_right(),
         },
         shadow: Shadow {
             color: color!(0x000000, 0.35),
             offset: iced::Vector::new(0.0, 6.0),
             blur_radius: 18.0,
+        },
+        ..Default::default()
+    }
+}
+
+/// Carte teintée par état (accent gauche + fond très légèrement teinté).
+pub fn card_with_tone(tone: StatusTone) -> impl Fn(&Theme) -> container::Style {
+    let base = tone_color(tone);
+    move |_theme| container::Style {
+        background: Some(Background::Color(match tone {
+            StatusTone::Neutral => SURFACE,
+            StatusTone::Active  => color!(0x34D399, 0.04),
+            StatusTone::Pending => color!(0xFBBF24, 0.05),
+            StatusTone::Error   => color!(0xF87171, 0.06),
+        })),
+        border: iced::Border {
+            color: Color { a: 0.25, ..base },
+            width: 1.0,
+            radius: card_radius_right(),
+        },
+        shadow: Shadow {
+            color: color!(0x000000, 0.35),
+            offset: iced::Vector::new(0.0, 6.0),
+            blur_radius: 18.0,
+        },
+        ..Default::default()
+    }
+}
+
+/// Barre d'accent verticale gauche, arrondie comme la carte sur tous ses coins.
+pub fn accent_bar(tone: StatusTone) -> impl Fn(&Theme) -> container::Style {
+    let base = tone_color(tone);
+    move |_theme| container::Style {
+        background: Some(Background::Color(base)),
+        border: iced::Border {
+            radius: Radius::CARD.into(),
+            ..Default::default()
         },
         ..Default::default()
     }

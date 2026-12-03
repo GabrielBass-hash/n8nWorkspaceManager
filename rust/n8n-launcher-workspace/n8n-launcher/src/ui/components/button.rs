@@ -207,6 +207,22 @@ pub fn icon_action<'a, Message: Clone + 'static>(
 }
 
 /// Re-export des styles pour usage direct `.style(button::primary)`.
+/// Bouton icône compact, sans libellé.
+///
+/// Le glyphe est teinté à la construction ; le fond reste neutre jusqu'au
+/// survol (feedback standard via bare_button). Impossible de changer la
+/// couleur du glyphe au hover sans un style dédié — limitation connue.
+pub fn icon_only<'a, Message: Clone + 'static>(
+    glyph: crate::ui::icons::Icon,
+    message: Message,
+    color: iced::Color,
+) -> Button<'a, Message> {
+    button(icon::<Message>(glyph, 16.0, color))
+        .on_press(message)
+        .padding([Spacing::XS + 2.0, Spacing::SM])
+        .style(bare_button)
+}
+
 pub use theme::{danger_button, ghost_button, primary_button};
 
 /// Construit un `Element` à partir d'un bouton (confort).

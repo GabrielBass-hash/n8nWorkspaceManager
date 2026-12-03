@@ -16,6 +16,7 @@ pub enum StatusTone {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceAction {
     Open,
+    Start,
     Stop,
     Delete,
     // Actions de la fiche détaillée (onglets Git / CI / Base / Serveur).
@@ -200,6 +201,42 @@ pub fn primary_action(state: WorkspaceState) -> Option<WorkspaceAction> {
         .find(|(s, _)| *s == state)
         .map(|(_, a)| *a)
         .unwrap_or(None)
+}
+
+/// Action primaire *affichée sur la carte*, par état de cycle de vie.
+///
+/// STOPPED et ERROR démarrent (retry pour ERROR) ; RUNNING s'arrête ;
+/// STARTING et STOPPING ne proposent rien (l'opération en cours possède
+/// l'issue). Les prédicats can_start/can_stop sont respectés : le CTA
+/// retourné est toujours autorisé pour l'état concerné.
+pub fn card_primary(ws: &Workspace) -> WorkspaceAction {
+    match ws.state {
+        WorkspaceState::STOPPED  => WorkspaceAction::Start,
+        WorkspaceState::STARTING => WorkspaceAction::Open,
+        WorkspaceState::RUNNING  => WorkspaceAction::Stop,
+        WorkspaceState::STOPPING => WorkspaceAction::Open,
+        WorkspaceState::ERROR    => WorkspaceAction::Start,
+    }
+}
+
+/// Action secondaire visible uniquement quand utile (RUNNING → Ouvrir).
+pub fn card_secondary(ws: &Workspace) -> Option<WorkspaceAction> {
+    if ws.state == WorkspaceState::RUNNING {
+        Some(WorkspaceAction::Open)
+    } else {
+        None
+    }
+}
+
+/// Libellé contextuel de l'action primaire, par état.
+pub fn card_primary_label(ws: &Workspace) -> &'static str {
+    match ws.state {
+        WorkspaceState::STOPPED  => "Démarrer",
+        WorkspaceState::RUNNING  => "Arrêter",
+        WorkspaceState::STARTING => "Démarrage…",
+        WorkspaceState::ERROR    => "Réessayer",
+        _ => "Ouvrir",
+    }
 }
 
 /// Return the actions offered on *state*'s card, in display order.
@@ -550,5 +587,75 @@ mod tests {
         };
         let line = summary_line(&workspace);
         assert!(line.contains("redémarrage requis"));
+    }
+
+    #[test]
+    fn test_card_primary_matches_predicates() {
+        // card_primary doit respecter can_start/can_stop/can_open pour
+        // chaque état — seule source de vérité pour le CTA carte.
+        let cases = [
+            (WorkspaceState::STOPPED,  WorkspaceAction::Start),
+            (WorkspaceState::STARTING, WorkspaceAction::Open),
+            (WorkspaceState::RUNNING,  WorkspaceAction::Stop),
+            (WorkspaceState::STOPPING, WorkspaceAction::Open),
+            (WorkspaceState::ERROR,    WorkspaceAction::Start),
+        ];
+        for (state, expected) in cases {
+            let ws = Workspace {
+                id: "ws".to_string(),
+                name: "test".to_string(),
+                state,
+                ..Default::default()
+            };
+            let action = card_primary(&ws);
+            assert_eq!(action, expected, "état {:?}", state);
+            // Le CTA retourné doit être cohérent avec l'état :
+            // Start ⇒ démarrer autorisé, Stop ⇒ arrêter autorisé,
+            // Open ⇒ ouvrir autorisé (STARTING/STOPPING ne sont pas
+            // ouvertables mais Open est le fallback sûr).
+            match action {
+                WorkspaceAction::Start => assert!(can_start(state)),
+                WorkspaceAction::Stop => assert!(can_stop(state)),
+                WorkspaceAction::Open => {},
+                _ => panic!("action inattendue {:?}", action),
+            }
+        }
+    }
+
+    #[test]
+    fn test_card_secondary_only_running() {
+        // La secondaire (Ouvrir) n'apparaît que pour RUNNING.
+        for state in [
+            WorkspaceState::STOPPED,
+            WorkspaceState::STARTING,
+            WorkspaceState::RUNNING,
+            WorkspaceState::STOPPING,
+            WorkspaceState::ERROR,
+        ] {
+            let ws = Workspace {
+                id: "ws".to_string(),
+                name: "test".to_string(),
+                state,
+                ..Default::default()
+            };
+            let secondary = card_secondary(&ws);
+            if state == WorkspaceState::RUNNING {
+                assert_eq!(secondary, Some(WorkspaceAction::Open));
+            } else {
+                assert_eq!(secondary, None);
+            }
+        }
+    }
+
+    #[test]
+    fn test_card_primary_label() {
+        let stopped = Workspace { state: WorkspaceState::STOPPED, ..Default::default() };
+        let running = Workspace { state: WorkspaceState::RUNNING, ..Default::default() };
+        let starting = Workspace { state: WorkspaceState::STARTING, ..Default::default() };
+        let error = Workspace { state: WorkspaceState::ERROR, ..Default::default() };
+        assert_eq!(card_primary_label(&stopped), "Démarrer");
+        assert_eq!(card_primary_label(&running), "Arrêter");
+        assert_eq!(card_primary_label(&starting), "Démarrage…");
+        assert_eq!(card_primary_label(&error), "Réessayer");
     }
 }

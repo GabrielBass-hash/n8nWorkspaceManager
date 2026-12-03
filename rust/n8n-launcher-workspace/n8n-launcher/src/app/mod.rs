@@ -146,8 +146,6 @@ pub struct LauncherState {
     pub window_id: Option<iced::window::Id>,
     /// Instant du dernier clic souris (détection double-clic sur l'espace vide).
     pub last_click: Option<Instant>,
-    /// Dernier id de carte cliqué + instant (détection double-clic sur une carte).
-    pub last_card_click: Option<(String, Instant)>,
     /// Processus navigateur en mode app par workspace, pour détecter la
     /// fermeture de la fenêtre n8n (clic sur la croix).
     pub browser_children: HashMap<String, tokio::process::Child>,
@@ -178,7 +176,6 @@ impl Default for LauncherState {
             notice: None,
             window_id: None,
             last_click: None,
-            last_card_click: None,
             browser_children: HashMap::new(),
             git_statuses: HashMap::new(),
             token_present: false,
@@ -432,6 +429,26 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                 screens::workspace_detail::update(&mut state.workspace_detail, &msg)
             }
             WorkspaceDetailMessage::Action(action) => return detail_action(state, action),
+            WorkspaceDetailMessage::Rename => {
+                let id = state.workspace_detail.workspace_id.clone();
+                if let Some(id) = id {
+                    let name = state
+                        .workspaces
+                        .iter()
+                        .find(|ws| ws.id == id)
+                        .map(|ws| ws.name.clone())
+                        .unwrap_or_default();
+                    state.workspaces_screen.renaming = Some(id.clone());
+                    state.workspaces_screen.edit_name = name;
+                    state.workspaces_screen.create_open = true;
+                }
+            }
+            WorkspaceDetailMessage::Delete => {
+                let id = state.workspace_detail.workspace_id.clone();
+                if let Some(id) = id {
+                    state.workspaces_screen.pending_delete = Some(id.clone());
+                }
+            }
         },
 
         // --- Écran Journal -------------------------------------------------
@@ -464,7 +481,7 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter) => {
                 // Enter ne soumet un renommage que quand un renommage est
                 // actif. Hors renommage, une frappe qui traîne ne doit pas
-                // déclencher CreateSample (workspace accidentel).
+                // déclencher une création accidentelle (ouverte via la modale).
                 if state.workspaces_screen.renaming.is_some() {
                     let name = state.workspaces_screen.edit_name.trim();
                     if !name.is_empty() {
@@ -478,27 +495,18 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             // Double-clic dans l'espace vide de l'écran Workspaces : création directe
             // avec le sample name « Nouveau workspace ».
             if state.screen == Screen::Workspaces {
-                // Ignore si le dernier clic portait sur une carte (déjà traité par CardClicked).
-                // Lecture seule : on ne réinitialise pas `last_card_click`, sinon le
-                // double-clic sur une carte ne peut jamais être détecté (le premier clic
-                // sur une carte pose `last_card_click`, et ce handler l'efface avant que
-                // le second clic ne puisse le consommer).
-                if let Some((_, last_card_time)) = &state.last_card_click
-                    && Instant::now().duration_since(*last_card_time) <= Duration::from_millis(300)
-                {
-                    return iced::Task::none();
-                }
                 let now = Instant::now();
                 if let Some(last) = state.last_click
                     && now.duration_since(last) <= Duration::from_millis(300)
                 {
                     state.last_click = None;
-                    // Pré-remplit le sample name avant de créer.
+                    // Ouvre la modale de création (le clic sur « Créer » dans
+                    // la modale déclenche CreateSubmit → submit_create).
                     screens::workspaces::update(
                         &mut state.workspaces_screen,
-                        &WorkspaceMessage::CreateSample,
+                        &WorkspaceMessage::CreateOpen,
                     );
-                    return submit_create(state);
+                    return iced::Task::none();
                 }
                 state.last_click = Some(now);
             }
@@ -506,7 +514,6 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
         Message::TokenSaved(result) => match result {
             Ok(cleared) => {
                 state.settings.token_input.clear();
-                state.workspaces_screen.inline_git_token_input.clear();
                 state.refresh();
                 state.notify(
                     if cleared {
@@ -647,7 +654,32 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
 
 fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::Task<Message> {
     match msg.clone() {
-        WorkspaceMessage::CreateSample => return submit_create(state),
+        WorkspaceMessage::CreateOpen => {
+            // La modale s'affiche via `overlay` ; rien à faire ici.
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+        }
+        WorkspaceMessage::CreateNameChanged(_) => {
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+        }
+        WorkspaceMessage::CreateSubmit => {
+            let name = state.workspaces_screen.edit_name.trim().to_string();
+            if name.is_empty() {
+                state.notify("Le nom du workspace est requis".to_string(), true);
+                return iced::Task::none();
+            }
+            // Si un renommage est en cours (fiche détail), on renomme ;
+            // sinon on crée un nouveau workspace.
+            if let Some(id) = state.workspaces_screen.renaming.take() {
+                state.workspaces_screen.create_open = false;
+                state.workspaces_screen.edit_name = name.clone();
+                return rename_workspace(state, id, name);
+            }
+            state.workspaces_screen.edit_name = name;
+            return submit_create(state);
+        }
+        WorkspaceMessage::CreateCancel => {
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+        }
         WorkspaceMessage::Rename(id) => {
             state.last_click = None; // clic sur le nom, pas sur le vide
             // Pré-remplit l'éditeur avec le nom courant avant l'édition inline.
@@ -688,50 +720,9 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             }
             return iced::Task::none();
         }
-        WorkspaceMessage::CardClicked(id) => {
-            // Double-clic sur une carte : lancer le workspace.
-            let now = Instant::now();
-            if let Some((last_id, last_time)) = &state.last_card_click
-                && last_id == &id
-                && now.duration_since(*last_time) <= Duration::from_millis(300)
-            {
-                state.last_card_click = None;
-                state.last_click = None; // évite un faux double-clic espace vide
-                return open_workspace(state, id);
-            }
-            state.last_card_click = Some((id.clone(), now));
-            state.last_click = None; // un clic sur une carte n'est pas un clic espace vide
-        }
         WorkspaceMessage::ShowDetails(id) => {
             state.last_click = None;
             return open_detail(state, id);
-        }
-        WorkspaceMessage::InlineGitTokenChanged(_) => {
-            state.last_click = None;
-            screens::workspaces::update(&mut state.workspaces_screen, &msg);
-        }
-        WorkspaceMessage::SubmitInlineGitToken => {
-            state.last_click = None;
-            let token = state
-                .workspaces_screen
-                .inline_git_token_input
-                .trim()
-                .to_string();
-            screens::workspaces::update(&mut state.workspaces_screen, &msg);
-            if token.is_empty() {
-                state.notify("Token GitHub vide".to_string(), true);
-                return iced::Task::none();
-            }
-            let Some(manager) = state.manager.clone() else {
-                return iced::Task::none();
-            };
-            return blocking(move || {
-                let result = manager
-                    .set_github_token(Some(token))
-                    .map(|_| false)
-                    .map_err(|e| e.to_string());
-                Message::TokenSaved(result)
-            });
         }
         WorkspaceMessage::ConfigureGitHubAccess => {
             state.last_click = None;
@@ -798,15 +789,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                 }
             });
         }
-        WorkspaceMessage::PasteTokenFromClipboard => {
-            state.last_click = None;
-            return iced::clipboard::read().map(|content| {
-                Message::Workspaces(WorkspaceMessage::PasteInlineGitToken(content))
-            });
-        }
-        WorkspaceMessage::PasteInlineGitToken(_) => {
-            screens::workspaces::update(&mut state.workspaces_screen, &msg);
-        }
         WorkspaceMessage::SubmitInlineGitConfig { id, repo_name } => {
             state.last_click = None;
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
@@ -860,6 +842,9 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             state.last_click = None;
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
+        WorkspaceMessage::CancelGitReset => {
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+        }
         WorkspaceMessage::ConfirmGitReset(id) => {
             state.workspaces_screen.busy.insert(id.clone());
             return workspace_op(state, id, "Réinitialisation Git", move |manager, id| {
@@ -885,6 +870,25 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                     .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
                 Ok(())
             });
+        }
+        WorkspaceMessage::Action(action, id) => {
+            state.last_click = None;
+            match action {
+                WorkspaceAction::Open => return open_workspace(state, id.clone()),
+                WorkspaceAction::Start => {
+                    state.workspaces_screen.busy.insert(id.clone());
+                    return workspace_op(state, id, "Démarrage", |manager, id| {
+                        manager.start(id).map(|_| ()).map_err(WorkspaceOpError::Other)
+                    });
+                }
+                WorkspaceAction::Stop => {
+                    state.workspaces_screen.busy.insert(id.clone());
+                    return workspace_op(state, id, "Arrêt", |manager, id| {
+                        manager.stop(id).map(|_| ()).map_err(WorkspaceOpError::Other)
+                    });
+                }
+                _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
+            }
         }
         _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
     }

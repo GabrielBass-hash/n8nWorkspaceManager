@@ -59,6 +59,10 @@ pub enum WorkspaceDetailMessage {
     Action(WorkspaceAction),
     /// Revenir à la liste.
     Back,
+    /// Demander le renommage du workspace affiché.
+    Rename,
+    /// Demander la suppression du workspace affiché.
+    Delete,
 }
 
 /// Pur : seul l'onglet change ici ; les actions sont routées par `app`.
@@ -163,8 +167,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
         text(status_label)
             .size(FontSize::SM)
             .style(theme::muted_text),
+        components::button::action::<Message>(
+            "Renommer",
+            Message::WorkspaceDetail(WorkspaceDetailMessage::Rename),
+            components::button::ButtonKind::Bare,
+        ),
+        components::button::danger::<Message>(
+            "Supprimer",
+            Message::WorkspaceDetail(WorkspaceDetailMessage::Delete),
+        ),
     ]
-    .align_y(iced::alignment::Vertical::Center);
+    .align_y(iced::alignment::Vertical::Center)
+    .spacing(Spacing::SM);
 
     let mut tabs = row![].spacing(Spacing::SM);
     for tab in DetailTab::ALL {
