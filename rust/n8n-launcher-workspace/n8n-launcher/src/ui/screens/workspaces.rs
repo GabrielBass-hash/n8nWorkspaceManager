@@ -162,8 +162,11 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
             }
         }
         WorkspaceMessage::SubmitInlineGitConfig { id, .. } => {
-            // L'action est gérée par `app` via un Task, ici on nettoie juste l'état local
+            // L'action est gérée par `app` via un Task. Créer/pousser un repo
+            // annule toute réinitialisation Git en attente pour ce workspace :
+            // sinon le dialogue de réinitialisation réapparaîtrait à l'écran.
             state.inline_git_repo_names.remove(id);
+            state.pending_git_reset = None;
         }
         WorkspaceMessage::ResetGit(id) => {
             state.pending_git_reset = Some(id.clone());
@@ -924,6 +927,28 @@ mod tests {
         );
         assert!(!state.inline_git_repo_names.contains_key("ws-1"));
         assert!(state.inline_git_repo_names.contains_key("ws-2"));
+    }
+
+    #[test]
+    fn test_submit_inline_git_config_clears_pending_git_reset() {
+        let mut state = State::default();
+        // Une réinitialisation Git est en attente pour ce workspace.
+        update(
+            &mut state,
+            &WorkspaceMessage::ResetGit("ws-1".to_string()),
+        );
+        assert_eq!(state.pending_git_reset.as_deref(), Some("ws-1"));
+        // L'utilisateur choisit plutôt de créer/pousser le repo :
+        // l'attente de réinitialisation doit être levée.
+        update(
+            &mut state,
+            &WorkspaceMessage::SubmitInlineGitConfig {
+                id: "ws-1".to_string(),
+                repo_name: "mon-repo".to_string(),
+            },
+        );
+        assert_eq!(state.pending_git_reset, None);
+        assert!(!state.inline_git_repo_names.contains_key("ws-1"));
     }
 
     #[test]
