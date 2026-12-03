@@ -17,3 +17,17 @@ pub fn section_header<'a, Message: Clone + 'static>(
     .spacing(Spacing::XS)
     .into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::{Renderer, Theme};
+
+    type TestElement = Element<'static, (), Theme, Renderer>;
+
+    #[test]
+    fn test_section_header_renders() {
+        let content: TestElement = section_header("Titre", "Sous-titre");
+        let _ = content;
+    }
+}

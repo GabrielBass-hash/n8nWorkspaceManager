@@ -177,4 +177,22 @@ mod tests {
         assert!(hooks.on_stop_failed.is_none());
         assert!(hooks.on_push_failed.is_none());
     }
+
+    #[test]
+    fn test_close_sequence_empty_workspaces() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let base = tmpdir.path();
+        let store = crate::core::config::ConfigStore::new(base.join("launcher.db"));
+        let config = crate::core::models::AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            base.join("work"),
+        );
+        store.save(&config).unwrap();
+        let docker = crate::docker::manager::DockerManager::new("docker");
+        let manager = crate::workspaces::manager::WorkspaceManager::new(&store, &docker);
+        let hooks = CloseHooks::new();
+        let seq = CloseSequence::new(&manager, hooks);
+        assert!(seq.run());
+    }
 }

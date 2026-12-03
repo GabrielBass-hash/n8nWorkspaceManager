@@ -43,11 +43,7 @@ pub enum DetailTab {
 
 impl DetailTab {
     /// Les trois onglets, dans l'ordre d'affichage.
-    pub const ALL: [DetailTab; 3] = [
-        DetailTab::Ci,
-        DetailTab::Database,
-        DetailTab::Server,
-    ];
+    pub const ALL: [DetailTab; 3] = [DetailTab::Ci, DetailTab::Database, DetailTab::Server];
 
     /// Libellé français de l'onglet.
     pub fn label(self) -> &'static str {

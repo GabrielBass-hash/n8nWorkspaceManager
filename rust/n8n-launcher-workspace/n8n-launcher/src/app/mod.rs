@@ -13,8 +13,8 @@ use crate::core::config::ConfigStore;
 use crate::core::models::{Workspace, WorkspaceState};
 use crate::docker::manager::DockerManager;
 use crate::monitoring::events::Event;
-use crate::monitoring::store::EventStore;
 use crate::monitoring::redaction;
+use crate::monitoring::store::EventStore;
 use crate::platform::browser;
 use crate::ui::screens::{
     self, Screen, journal::JournalMessage, settings::SettingsMessage,
@@ -30,7 +30,7 @@ pub mod settings;
 pub mod tasks;
 
 use self::settings::update_settings;
-use self::tasks::{journal_task, rename_workspace, submit_create, workspace_op};
+use self::tasks::{blocking, journal_task, rename_workspace, submit_create, workspace_op};
 
 // Ré-export des éléments de cycle de vie utilisés par main.rs et par update().
 pub use self::lifecycle::{
@@ -225,15 +225,15 @@ impl LauncherState {
         self.settings.token_present = token_present;
 
         // Dernières erreurs (max 5, level ERROR, redactées).
-        if let Some(monitor) = &self.monitor {
-            if let Ok(events) = monitor.latest_events(50) {
-                self.recent_errors = events
-                    .into_iter()
-                    .filter(|e| e.level == "ERROR" || e.level == "ERREUR")
-                    .map(|e| redaction::redact(&e.message))
-                    .take(5)
-                    .collect();
-            }
+        if let Some(monitor) = &self.monitor
+            && let Ok(events) = monitor.latest_events(50)
+        {
+            self.recent_errors = events
+                .into_iter()
+                .filter(|e| e.level == "ERROR" || e.level == "ERREUR")
+                .map(|e| redaction::redact(&e.message))
+                .take(5)
+                .collect();
         }
 
         // Cache d'état Git pour les workspaces qui ont git.enabled.
@@ -512,6 +512,7 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
         Message::TokenSaved(result) => match result {
             Ok(cleared) => {
                 state.settings.token_input.clear();
+                state.workspaces_screen.inline_git_token_input.clear();
                 state.refresh();
                 state.notify(
                     if cleared {
@@ -672,26 +673,66 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             state.last_click = None;
             return open_detail(state, id);
         }
-        WorkspaceMessage::ConfigureGit(_id) => {
+        WorkspaceMessage::InlineGitTokenChanged(_) => {
             state.last_click = None;
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
-        WorkspaceMessage::SubmitGitConfig { id, repo_name } => {
+        WorkspaceMessage::SubmitInlineGitToken => {
+            state.last_click = None;
+            let token = state
+                .workspaces_screen
+                .inline_git_token_input
+                .trim()
+                .to_string();
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
+            if token.is_empty() {
+                state.notify("Token GitHub vide".to_string(), true);
+                return iced::Task::none();
+            }
+            let Some(manager) = state.manager.clone() else {
+                return iced::Task::none();
+            };
+            return blocking(move || {
+                let result = manager
+                    .set_github_token(Some(token))
+                    .map(|_| false)
+                    .map_err(|e| e.to_string());
+                Message::TokenSaved(result)
+            });
+        }
+        WorkspaceMessage::SubmitInlineGitConfig { id, repo_name } => {
             state.last_click = None;
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
             state.workspaces_screen.busy.insert(id.clone());
-            return workspace_op(state, id, "Configuration Git", move |manager, id| {
+            return workspace_op(state, id, "Initialisation Git", move |manager, id| {
                 let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-                let token = manager.resolve_git_token().ok_or_else(|| WorkspaceOpError::Other("Token GitHub requis".to_string()))?;
+                let token = manager
+                    .resolve_git_token()
+                    .ok_or_else(|| WorkspaceOpError::Other("Token GitHub requis".to_string()))?;
                 let remote_url = if let Some(existing) = &ws.git.remote_url {
                     existing.clone()
                 } else {
+                    if repo_name.trim().is_empty() {
+                        return Err(WorkspaceOpError::Other(
+                            "Nom du repo GitHub requis".to_string(),
+                        ));
+                    }
                     // Créer le repo sur GitHub
-                    let client = crate::github::api::GitHubClient::new(&token, 30).map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
-                    crate::github::api::create_repo(&client, &repo_name, true, Some("n8n workflows"), None).map_err(|e| WorkspaceOpError::Other(e.to_string()))?
+                    let client = crate::github::api::GitHubClient::new(&token, 30)
+                        .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
+                    crate::github::api::create_repo(
+                        &client,
+                        &repo_name,
+                        true,
+                        Some("n8n workflows"),
+                        None,
+                    )
+                    .map_err(|e| WorkspaceOpError::Other(e.to_string()))?
                 };
                 // Initialiser le dépôt Git avec le remote
-                manager.git_init_workspace(&ws, Some(&remote_url)).map_err(WorkspaceOpError::Other)?;
+                manager
+                    .git_init_workspace(&ws, Some(&remote_url))
+                    .map_err(WorkspaceOpError::Other)?;
                 // Push
                 crate::git::manager::git_push(&ws.workflows_dir, Some(&token));
                 Ok(())
@@ -708,7 +749,8 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                 // Supprimer le dossier .git
                 let git_dir = ws.workflows_dir.join(".git");
                 if git_dir.exists() {
-                    std::fs::remove_dir_all(&git_dir).map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
+                    std::fs::remove_dir_all(&git_dir)
+                        .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
                 }
                 // Mettre à jour la config (git.enabled = false, remote_url = None)
                 manager

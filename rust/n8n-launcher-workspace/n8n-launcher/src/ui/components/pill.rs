@@ -18,3 +18,23 @@ pub fn pill<Message: Clone + 'static>(
 }
 
 // Réexport pour `theme::Theme` implicite.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::{Renderer, Theme};
+
+    type TestElement = Element<'static, (), Theme, Renderer>;
+
+    #[test]
+    fn test_pill_renders_each_tone() {
+        for tone in [
+            StatusTone::Neutral,
+            StatusTone::Active,
+            StatusTone::Pending,
+            StatusTone::Error,
+        ] {
+            let _: iced::Element<'static, ()> = pill("label", tone);
+        }
+    }
+}

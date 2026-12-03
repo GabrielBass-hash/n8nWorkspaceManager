@@ -30,3 +30,23 @@ pub fn modal_body<'a, Message: Clone + 'static>(
 ) -> Element<'a, Message> {
     column(items).spacing(Spacing::MD).into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::{Renderer, Theme};
+
+    type TestElement = Element<'static, (), Theme, Renderer>;
+
+    #[test]
+    fn test_modal_renders() {
+        let content: TestElement = iced::widget::text("hello").into();
+        let _ = modal(content, 400.0);
+    }
+
+    #[test]
+    fn test_modal_body_renders() {
+        let items: Vec<TestElement> = vec![iced::widget::text("a").into()];
+        let _ = modal_body(items);
+    }
+}

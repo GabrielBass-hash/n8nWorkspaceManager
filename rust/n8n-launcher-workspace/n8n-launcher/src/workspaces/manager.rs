@@ -289,6 +289,143 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&status).unwrap();
         assert_eq!(parsed.get("enabled").and_then(|v| v.as_bool()), Some(false));
     }
+
+    #[test]
+    fn test_ci_credentials_payload_serializes_selection() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = manager
+            .create("ws", tmpdir.path().join("ws"), None, None, None)
+            .unwrap();
+        let selected = vec![
+            serde_json::json!({"name": "wf1", "id": "1"}),
+            serde_json::json!({"name": "wf2", "id": "2"}),
+        ];
+        let payload = manager.ci_credentials_payload(&ws, selected.clone());
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0]["name"], "wf1");
+    }
+
+    #[test]
+    fn test_ci_credentials_payload_empty() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = manager
+            .create("ws", tmpdir.path().join("ws"), None, None, None)
+            .unwrap();
+        let payload = manager.ci_credentials_payload(&ws, Vec::new());
+        assert_eq!(payload, "[]");
+    }
+
+    #[test]
+    fn test_server_port_conflict_always_false() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        assert!(!manager._server_port_conflict("any-id", 5678));
+    }
+
+    #[test]
+    fn test_workspace_db_mode_unknown_returns_none() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        assert_eq!(manager._workspace_db_mode("nope"), DbMode::NONE);
+    }
+
+    #[test]
+    fn test_workspace_db_mode_managed() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = manager
+            .create(
+                "ws",
+                tmpdir.path().join("ws"),
+                Some(crate::core::models::DbConfig::new(
+                    crate::core::models::DbMode::MANAGED,
+                )),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(manager._workspace_db_mode(&ws.id), DbMode::MANAGED);
+    }
+
+    #[test]
+    fn test_configure_db_sets_mode() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let ws = manager
+            .create("ws", tmpdir.path().join("ws"), None, None, None)
+            .unwrap();
+        let db = crate::core::models::DbConfig::new(crate::core::models::DbMode::MANAGED);
+        let updated = manager.configure_db(&ws, db).unwrap();
+        assert_eq!(updated.db.mode, crate::core::models::DbMode::MANAGED);
+    }
+
+    #[test]
+    fn test_configure_db_missing_workspace_fails() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let db = crate::core::models::DbConfig::new(crate::core::models::DbMode::MANAGED);
+        let ws = Workspace::new(
+            "nope".to_string(),
+            "nope".to_string(),
+            tmpdir.path().join("nope"),
+            5678,
+            db.clone(),
+        );
+        assert!(manager.configure_db(&ws, db).is_err());
+    }
+
+    #[test]
+    fn test_github_token_get_set() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        assert!(manager.github_token().is_none());
+        manager
+            .set_github_token(Some("mon-token".to_string()))
+            .unwrap();
+        assert_eq!(manager.github_token().as_deref(), Some("mon-token"));
+    }
+
+    #[test]
+    fn test_github_token_clear() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        manager.set_github_token(Some("tok".to_string())).unwrap();
+        manager.set_github_token(None).unwrap();
+        assert!(manager.github_token().is_none());
+    }
+
+    #[test]
+    fn test_resolve_git_token_uses_configured() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        manager
+            .set_github_token(Some("token-config".to_string()))
+            .unwrap();
+        assert_eq!(manager.resolve_git_token().as_deref(), Some("token-config"));
+    }
 }
 
 fn random_hex(n_bytes: usize) -> String {

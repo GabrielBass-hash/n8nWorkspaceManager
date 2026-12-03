@@ -36,3 +36,17 @@ pub fn stat_tile<'a, Message: Clone + 'static>(
     })
     .into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::{Renderer, Theme};
+
+    type TestElement = Element<'static, (), Theme, Renderer>;
+
+    #[test]
+    fn test_stat_tile_renders() {
+        let content: TestElement = stat_tile("Total", 42, iced::Color::from_rgb(0.5, 0.5, 0.5));
+        let _ = content;
+    }
+}
