@@ -9,7 +9,7 @@ descript de build PyInstaller pour « faciliter » une tâche.
 ## Où vit le code
 
 `rust/n8n-launcher-workspace/` est un workspace Cargo (resolver 2, édition 2024,
-`rust-version = "1.97"`, `[workspace.package] version = "6.0.0"`) avec un seul
+`rust-version = "1.92"`, `[workspace.package] version = "6.0.0"`) avec un seul
 membre, `n8n-launcher`. Le crate hérite sa version (`version.workspace = true`),
 expose une bibliothèque et un binaire `n8n-launcher` avec `--self-test`.
 Features : `default = ["gui"]`, `gui = []`, `dev-mcp = ["dep:iced-mcp"]` — un build par défaut doit produire un

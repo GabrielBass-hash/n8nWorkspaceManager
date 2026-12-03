@@ -2,7 +2,8 @@
 name = "n8n-launcher"
 description = "Cross-platform launcher for isolated n8n workspaces (Rust rewrite)"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
 # Distribué en binaires (GitHub Releases), jamais publié sur crates.io.
 # `publish = false` permet aussi à cargo-deny d'ignorer la licence du crate
 # racine (voir `[licenses.private]` dans deny.toml).

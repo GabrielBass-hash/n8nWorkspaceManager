@@ -47,6 +47,10 @@ fn run_git(args: &[&str], cwd: &Path, check: bool, _timeout_secs: u64) -> Result
     cmd.current_dir(cwd);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    // Never block on interactive credential prompts (GUI/CI/tests).
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("GIT_ASKPASS", "");
+    cmd.env("SSH_ASKPASS", "");
 
     let output = cmd
         .output()
@@ -830,14 +834,15 @@ mod tests {
     fn test_git_push_with_token_on_https_remote_tokenizes() {
         let tmpdir = tempfile::tempdir().unwrap();
         let path = make_repo(&tmpdir);
-        git_add_remote(&path, "origin", "https://github.com/owner/repo.git");
+        // Port fermé en local : échec immédiat, aucun accès réseau externe.
+        git_add_remote(&path, "origin", "https://127.0.0.1:9/owner/repo.git");
         // Le push va échouer (pas de vrai remote) mais doit tenter avec l'URL
         // tokenisée et ne pas propager d'erreur.
         git_push(&path, Some("ghp_secret"));
         // Le remote stocké doit rester propre (sans token).
         assert_eq!(
             git_remote_url(&path, None),
-            Some("https://github.com/owner/repo.git".to_string())
+            Some("https://127.0.0.1:9/owner/repo.git".to_string())
         );
     }
 
