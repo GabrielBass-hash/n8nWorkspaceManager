@@ -817,6 +817,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                     .resolve_git_token()
                     .ok_or_else(|| WorkspaceOpError::Other("Token GitHub requis".to_string()))?;
                 let remote_url = if let Some(existing) = &ws.git.remote_url {
+                    // Déjà configuré : on réutilise le remote existant.
                     existing.clone()
                 } else {
                     if repo_name.trim().is_empty() {
@@ -824,17 +825,27 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                             "Nom du repo GitHub requis".to_string(),
                         ));
                     }
-                    // Créer le repo sur GitHub
                     let client = crate::github::api::GitHubClient::new(&token, 30)
                         .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
-                    crate::github::api::create_repo(
-                        &client,
-                        &repo_name,
-                        true,
-                        Some("n8n workflows"),
-                        None,
-                    )
-                    .map_err(|e| WorkspaceOpError::Other(e.to_string()))?
+                    // Si le dépôt existe déjà sur GitHub, on le réutilise plutôt
+                    // que d'échouer sur « name already exists ».
+                    if crate::github::api::repo_exists(&client, &repo_name, None)
+                        .map_err(|e| WorkspaceOpError::Other(e.to_string()))?
+                    {
+                        let owner = crate::github::api::github_owner(&client)
+                            .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
+                        format!("https://github.com/{owner}/{repo_name}.git")
+                    } else {
+                        // Créer le repo sur GitHub
+                        crate::github::api::create_repo(
+                            &client,
+                            &repo_name,
+                            true,
+                            Some("n8n workflows"),
+                            None,
+                        )
+                        .map_err(|e| WorkspaceOpError::Other(e.to_string()))?
+                    }
                 };
                 // Initialiser le dépôt Git avec le remote
                 manager

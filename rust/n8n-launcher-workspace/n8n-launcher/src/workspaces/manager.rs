@@ -426,6 +426,34 @@ mod tests {
             .unwrap();
         assert_eq!(manager.resolve_git_token().as_deref(), Some("token-config"));
     }
+
+    #[test]
+    fn test_git_init_workspace_idempotent() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+        let wdir = tmpdir.path().join("ws-git");
+        let ws = manager
+            .create("ws-git", wdir.clone(), None, None, None)
+            .unwrap();
+        let url = "https://github.com/user/repo.git".to_string();
+
+        // Première initialisation : crée le dépôt et configure le remote.
+        manager.git_init_workspace(&ws, Some(&url)).unwrap();
+        assert_eq!(
+            manager.git_remote_url(&ws).as_deref(),
+            Some(url.as_str())
+        );
+
+        // Deuxième initialisation avec le même remote : doit réussir (idempotent)
+        // et ne pas échouer sur « remote origin already exists ».
+        manager.git_init_workspace(&ws, Some(&url)).unwrap();
+        assert_eq!(
+            manager.git_remote_url(&ws).as_deref(),
+            Some(url.as_str())
+        );
+    }
 }
 
 fn random_hex(n_bytes: usize) -> String {
@@ -1020,13 +1048,31 @@ impl WorkspaceManager {
     ) -> Result<(), String> {
         let dir = &workspace.workflows_dir;
         let _ = std::fs::create_dir_all(dir);
-        crate::git::manager::git_init(dir, remote_url, Some("dev"));
+        let already_repo = crate::git::manager::git_is_repo(dir);
+        if !already_repo {
+            crate::git::manager::git_init(dir, None, Some("dev"));
+        } else {
+            // S'assurer que la branche `dev` existe et est active, même sur un
+            // dépôt déjà initialisé (ex. après une réinitialisation Git).
+            let _ = crate::git::manager::ensure_workspace_branch(dir, "dev");
+        }
         crate::git::manager::ensure_local_excludes(dir);
+
         if let Some(url) = remote_url {
-            crate::git::manager::git_add_remote(dir, "origin", url);
+            // Idempotence : si `origin` est déjà configuré, on ne recrée pas le
+            // remote (ce qui échouerait). On met à jour l'URL si elle a changé.
+            if crate::git::manager::git_has_remote(dir) {
+                let current = crate::git::manager::git_remote_url(dir, None);
+                match current.as_deref() {
+                    Some(u) if u == url => {} // déjà bon, rien à faire
+                    _ => crate::git::manager::git_set_remote_url(dir, "origin", url),
+                }
+            } else {
+                crate::git::manager::git_add_remote(dir, "origin", url);
+            }
             // Seed du dépôt distant : premier commit + push authentifié une
             // seule fois, via une URL jetable. `git_seed_remote` ne modifie
-            // jamais `remote.origin.url`.
+            // jamais `remote.origin.url`. Échec toléré (best effort).
             if let Some(token) = self.resolve_git_token() {
                 let _ = crate::git::manager::git_seed_remote(
                     dir,

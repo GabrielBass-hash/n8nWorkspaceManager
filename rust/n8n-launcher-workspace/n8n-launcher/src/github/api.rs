@@ -230,6 +230,28 @@ pub fn create_repo(
     Ok(format!("https://github.com/{account}/{name}.git"))
 }
 
+/// Vérifie si un dépôt existe déjà pour le compte authentifié.
+///
+/// Retourne `true` si le dépôt existe, `false` s'il est absent (404). Toute
+/// autre erreur (401, réseau, …) est propagée. Permet de réutiliser un dépôt
+/// déjà créé au lieu d'en recréer un et d'échouer sur « name already exists ».
+pub fn repo_exists(
+    client: &GitHubClient,
+    name: &str,
+    owner: Option<&str>,
+) -> Result<bool, GitHubError> {
+    let account = owner
+        .map(|o| o.to_string())
+        .or_else(|| github_owner(client).ok())
+        .unwrap_or_default();
+    let path = format!("/repos/{}/{}", url_encode(&account), url_encode(name));
+    match client.request_json("GET", &path, None) {
+        Ok(_) => Ok(true),
+        Err(e) if e.status_code == Some(404) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Liste les branches d'un dépôt.
 pub fn list_repo_branches(
     client: &GitHubClient,

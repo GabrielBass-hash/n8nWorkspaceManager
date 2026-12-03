@@ -308,8 +308,8 @@ pub fn view<'a>(
 
 /// Modale à empiler hors scrollable (sur un `stack`), si présente.
 pub fn overlay<'a>(
-    state: &'a State,
-    workspaces: &'a [Workspace],
+    _state: &'a State,
+    _workspaces: &'a [Workspace],
     _flipped: &'a HashSet<String>,
     _git_statuses: &'a HashMap<String, GitCardStatus>,
     _token_present: bool,
@@ -318,12 +318,6 @@ pub fn overlay<'a>(
     // Modale de suppression.
     if let Some((id, name)) = pending_delete {
         return Some(delete_modal(id, name));
-    }
-    // Modale de confirmation de réinitialisation Git.
-    if let Some(ref id) = state.pending_git_reset
-        && let Some(ws) = workspaces.iter().find(|w| w.id == *id)
-    {
-        return Some(git_reset_confirm_modal(ws));
     }
     None
 }
@@ -493,14 +487,15 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
 
 /// Suggère un nom de dépôt GitHub à partir du nom du workspace.
 ///
-/// Minuscules, caractères non alphanumériques remplacés par `-`, tirets
-/// consécutifs fusionnés et bords nettoyés. Un nom vide retombe sur
-/// `n8n-workspace`. Pur et testé : la valeur pré-remplie doit être stable
+/// La casse est préservée (les majuscules du nom du workspace sont conservées),
+/// les caractères non alphanumériques sont remplacés par `-`, les tirets
+/// consécutifs sont fusionnés et les bords sont nettoyés. Un nom vide retombe
+/// sur `n8n-workspace`. Pur et testé : la valeur pré-remplie doit être stable
 /// entre deux rendus.
 fn suggest_repo_name(name: &str) -> String {
     let mut out = String::new();
     let mut last_dash = false;
-    for ch in name.chars().flat_map(char::to_lowercase) {
+    for ch in name.chars() {
         if ch.is_ascii_alphanumeric() {
             out.push(ch);
             last_dash = false;
@@ -671,6 +666,11 @@ fn card_view_back<'a>(
             .push(Space::new().height(Spacing::LG))
     } else {
         // CAS 3: Initialisé → Checklist + reset.
+        // Quand une réinitialisation est en attente pour ce workspace, on affiche
+        // la confirmation en ligne sur la carte (pas de modale) : le reste de
+        // l'UI (suppression, ouverture) suit la même logique.
+        let reset_pending = state.pending_git_reset.as_deref() == Some(ws.id.as_str());
+
         let checklist = column![
             check("Dépôt initialisé", git.initialized),
             check("Remote", git.remote),
@@ -680,20 +680,50 @@ fn card_view_back<'a>(
         ]
         .spacing(Spacing::XS);
 
-        column![
-            header,
-            text("Préparation Git")
-                .size(FontSize::MD)
+        if reset_pending {
+            column![
+                header,
+                text("Réinitialiser Git ?")
+                    .size(FontSize::MD)
+                    .style(theme::muted_text),
+                text(format!(
+                    "Cela supprimera le dépôt Git (.git) de « {} ». L'historique local sera perdu.\nLes workflows exportés dans n8nPipelines/ restent sur le disque.",
+                    ws.name
+                ))
+                .size(FontSize::SM)
                 .style(theme::muted_text),
-            checklist,
-            Space::new().height(Spacing::SM),
-            components::button::danger::<Message>(
-                "Réinitialiser Git…",
-                Message::Workspaces(WorkspaceMessage::ResetGit(ws.id.clone())),
-            ),
-            Space::new().height(Spacing::LG),
-        ]
-        .spacing(Spacing::SM)
+                Space::new().height(Spacing::SM),
+                row![
+                    components::button::ghost::<Message>(
+                        "Annuler",
+                        Message::Workspaces(WorkspaceMessage::CancelGitReset)
+                    ),
+                    components::button::danger::<Message>(
+                        "Réinitialiser",
+                        Message::Workspaces(WorkspaceMessage::ConfirmGitReset(ws.id.clone())),
+                    ),
+                ]
+                .spacing(Spacing::MD - 2.0)
+                .align_y(iced::alignment::Vertical::Center),
+                Space::new().height(Spacing::LG),
+            ]
+            .spacing(Spacing::SM)
+        } else {
+            column![
+                header,
+                text("Préparation Git")
+                    .size(FontSize::MD)
+                    .style(theme::muted_text),
+                checklist,
+                Space::new().height(Spacing::SM),
+                components::button::danger::<Message>(
+                    "Réinitialiser Git…",
+                    Message::Workspaces(WorkspaceMessage::ResetGit(ws.id.clone())),
+                ),
+                Space::new().height(Spacing::LG),
+            ]
+            .spacing(Spacing::SM)
+        }
     };
 
     // La flèche « ← » (dans `content`) ramène à la face avant. On n'enveloppe
@@ -724,39 +754,6 @@ fn delete_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
                 components::button::danger::<Message>(
                     "Supprimer",
                     Message::Workspaces(WorkspaceMessage::ConfirmDelete(id.to_string()))
-                ),
-            ]
-            .spacing(Spacing::MD - 2.0),
-        ]
-        .spacing(Spacing::LG - 2.0),
-        theme::Modal::CONFIRM_WIDTH,
-    )
-}
-
-/// Modal de confirmation de réinitialisation Git.
-fn git_reset_confirm_modal<'a>(ws: &'a Workspace) -> Element<'a, Message> {
-    components::modal::<Message>(
-        column![
-            row![
-                components::icon::<Message>(Icon::Warning, FontSize::TITLE - 4.0, theme::DANGER),
-                text("Réinitialiser Git ?").size(FontSize::XL),
-            ]
-            .spacing(Spacing::MD - 2.0),
-            text(format!(
-                "Cela supprimera le dépôt Git (.git) de « {} ». L'historique local sera perdu.\nLes workflows exportés dans n8nPipelines/ restent sur le disque.",
-                ws.name
-            ))
-            .size(FontSize::MD)
-            .style(theme::muted_text),
-            Space::new().height(Spacing::SM),
-            row![
-                components::button::ghost::<Message>(
-                    "Annuler",
-                    Message::Workspaces(WorkspaceMessage::CancelGitReset)
-                ),
-                components::button::danger::<Message>(
-                    "Réinitialiser",
-                    Message::Workspaces(WorkspaceMessage::ConfirmGitReset(ws.id.clone()))
                 ),
             ]
             .spacing(Spacing::MD - 2.0),
@@ -931,8 +928,10 @@ mod tests {
 
     #[test]
     fn test_suggest_repo_name_normalizes() {
-        assert_eq!(suggest_repo_name("Mon Workspace N8N"), "mon-workspace-n8n");
-        assert_eq!(suggest_repo_name("  Projet  #1  "), "projet-1");
+        // La casse est préservée : « Mon Workspace N8N » reste « Mon-Workspace-N8N ».
+        assert_eq!(suggest_repo_name("Mon Workspace N8N"), "Mon-Workspace-N8N");
+        assert_eq!(suggest_repo_name("  Projet  #1  "), "Projet-1");
+        assert_eq!(suggest_repo_name("Mon-Repo"), "Mon-Repo");
         assert_eq!(suggest_repo_name("--"), "n8n-workspace");
         assert_eq!(suggest_repo_name(""), "n8n-workspace");
     }
