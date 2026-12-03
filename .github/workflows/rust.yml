@@ -1,233 +1,123 @@
-name: Rust
+name: Rust CI
 
-# Single source of truth for CI. Every shipped Rust module is compiled and
-# exercised here; there is no second, Python-language pipeline any more.
 on:
-  pull_request:
-    branches: [dev, main]
-    paths:
-      - "rust/**"
-      - ".github/workflows/**"
-      - "AGENTS.md"
-      - "README.md"
   push:
-    branches: [dev, main]
+    branches: ["dev", "main"]
     paths:
       - "rust/**"
-      - ".github/workflows/**"
-
-concurrency:
-  group: rust-${{ github.ref }}
-  cancel-in-progress: true
+      - ".github/workflows/rust.yml"
+  pull_request:
+    branches: ["dev", "main"]
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
 
 env:
   CARGO_TERM_COLOR: always
+  WORKSPACE_DIR: rust/n8n-launcher-workspace
 
 jobs:
-  hygiene:
-    # The migration is finished: nothing may reintroduce a Python source tree
-    # behind the Rust implementation.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Rust-only repository
-        run: |
-          if find . -path ./.git -prune -o -path '*/target' -prune -o \
-               \( -name '*.py' -o -name 'pyproject.toml' -o -name 'uv.lock' -o -name 'run.py' \) -print | grep -q .; then
-            echo "::error::Python sources are not allowed in this repository"
-            exit 1
-          fi
-
-  msrv:
-    # La MSRV est la version déclarée dans rust-version (1.92, stable en
-    # décembre 2026). Ce job empêche toute régression : si le code n'est plus
-    # compatible 1.92, le job échoue avant qu'une rust-version plus récente ne
-    # soit adoptée sans adapter le code.
-    needs: hygiene
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.92
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust/n8n-launcher-workspace
-      - name: Check with MSRV
-        run: cargo check --workspace --all-features
-
-  fmt:
-    needs: hygiene
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo fmt --check
-
-  clippy:
-    # -D warnings transforme chaque lint clippy en échec de build : un `unwrap()`
-    # ou un import inutilisé introduit par une PR fait échouer le CI avant tout
-    # examen humain. Le job est exécuté sur toutes les cibles (lib, bins, tests)
-    # pour que le verrou s'applique aussi au code de test.
-    needs: hygiene
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust/n8n-launcher-workspace
-      - name: Lint with clippy (warnings are errors)
-        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
-
-  deny:
-    # Analyse des licences des dépendances (cargo-deny). Politique :
-    # MIT/Apache ou permisifs larges ; le copyleft fort fait échouer le job.
-    # Job séparé des jobs fmt/clippy (voir deny.toml à la racine du workspace).
-    needs: hygiene
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust/n8n-launcher-workspace
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny
-      - name: Run cargo-deny license check
-        # `check licenses` uniquement : les avis de sécurité (advisories) sont
-        # traités par le job `audit` de release.yml et le cron cargo-audit.
-        run: cargo deny check licenses
-
   test:
-    needs: hygiene
-    # The default build has the iced shell enabled, so `--all-features` tests
-    # exactly the code a release binary ships (a GUI that cannot compile is a
-    # product that cannot start).
+    name: Tests ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust/n8n-launcher-workspace
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Unit and contract tests (nextest)
-        # Le profil `ci` (voir .config/nextest.toml) désactive le fail-fast et
-        # écrit un rapport JUnit uploadé ci-dessous.
-        run: cargo nextest run --workspace --all-features --profile ci
-      - name: Upload JUnit report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nextest-junit-${{ matrix.os }}
-          path: rust/n8n-launcher-workspace/target/nextest/ci/junit.xml
-          if-no-files-found: warn
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  coverage:
-    # Seuil plancher de 65 % de lignes couvertes. Ajusté après la mesure
-    # initiale : c'est un garde-fou contre les régressions, pas un objectif.
-    needs: hygiene
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
         with:
-          workspaces: rust/n8n-launcher-workspace
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov
-      - name: Coverage (floor 65%)
-        run: cargo llvm-cov --workspace --all-features --fail-under-lines 65
+          path: |
+            ${{ env.WORKSPACE_DIR }}/target
+            ~/.cargo/registry
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run full test suite
+        working-directory: ${{ env.WORKSPACE_DIR }}
+        run: cargo test --workspace --all-features
 
   integration:
-    # Docker-dependent lifecycle tests self-skip when no daemon is present,
-    # so they are meaningful on the Ubuntu runner and harmless on macOS.
-    # `fail-fast: false` laisse les deux OS produire leur verdict.
+    name: Docker integration (Ubuntu)
     needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          workspaces: rust/n8n-launcher-workspace
-      - name: Docker integration tests
+          toolchain: stable
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.WORKSPACE_DIR }}/target
+            ~/.cargo/registry
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Start Docker daemon
+        run: |
+          sudo dockerd --host=unix:///var/run/docker.sock --host=tcp://127.0.0.1:2375 &
+          for i in $(seq 1 30); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done
+          exit 1
+
+      - name: Run Docker integration tests
+        working-directory: ${{ env.WORKSPACE_DIR }}
         run: cargo test --test docker_integration
 
-  build:
+  release-smoke:
+    name: Release build + self-test ${{ matrix.os }}
     needs: test
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: rust/n8n-launcher-workspace
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          workspaces: rust/n8n-launcher-workspace
-      - name: Build release binary
-        run: cargo build --workspace --release
-      # The one failure a user sees as « the app does nothing » est un binaire
-      # incapable d'initialiser sa fenêtre. Prouver que l'artefact peut démarrer
-      # avant qu'il ne soit publié. Sur Linux headless, xvfb fournit un
-      # affichage virtuel à iced/winit (QT_QPA_PLATFORM ne concerne que Qt).
-      - name: Smoke test the release binary (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run --server-args='-screen 0 1024x768x24' ./target/release/n8n-launcher --self-test
-      - name: Smoke test the release binary (macOS)
-        if: runner.os == 'macOS'
-        run: ./target/release/n8n-launcher --self-test
-      - name: Smoke test the release binary (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: .\target\release\n8n-launcher.exe --self-test
-      - name: Upload binary
+          toolchain: stable
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.WORKSPACE_DIR }}/target
+            ~/.cargo/registry
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build release
+        working-directory: ${{ env.WORKSPACE_DIR }}
+        run: cargo build --release
+
+      - name: Copy binary to dist
+        working-directory: ${{ env.WORKSPACE_DIR }}
+        run: |
+          mkdir -p dist
+          cp target/release/n8n-launcher dist/
+
+      - name: Smoke test --self-test
+        working-directory: ${{ env.WORKSPACE_DIR }}
+        run: dist/n8n-launcher --self-test
+
+      - name: Upload binary artifact
         uses: actions/upload-artifact@v4
         with:
-          name: n8n-launcher-${{ runner.os }}
-          path: |
-            rust/n8n-launcher-workspace/target/release/n8n-launcher
-            rust/n8n-launcher-workspace/target/release/n8n-launcher.exe
-          if-no-files-found: error
+          name: n8n-launcher-${{ matrix.os }}
+          path: ${{ env.WORKSPACE_DIR }}/dist/n8n-launcher

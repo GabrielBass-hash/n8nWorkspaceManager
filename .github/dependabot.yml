@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    # Le verrou et les manifests Cargo vivent à la racine du workspace Rust.
+    directory: "/rust/n8n-launcher-workspace"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Paris"
+    open-pull-requests-limit: 5
+    # Regroupe toutes les mises à jour dans une seule PR pour limiter le bruit.
+    groups:
+      n8n-launcher-dépendances:
+        patterns:
+          - "*"
+    labels:
+      - "dependencies"
+      - "rust"
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps"
+    rebase-strategy: "auto"
