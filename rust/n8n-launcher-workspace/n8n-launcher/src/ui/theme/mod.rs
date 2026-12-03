@@ -158,9 +158,9 @@ pub fn card_with_tone(tone: StatusTone) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
         background: Some(Background::Color(match tone {
             StatusTone::Neutral => SURFACE,
-            StatusTone::Active  => color!(0x34D399, 0.04),
+            StatusTone::Active => color!(0x34D399, 0.04),
             StatusTone::Pending => color!(0xFBBF24, 0.05),
-            StatusTone::Error   => color!(0xF87171, 0.06),
+            StatusTone::Error => color!(0xF87171, 0.06),
         })),
         border: iced::Border {
             color: Color { a: 0.25, ..base },

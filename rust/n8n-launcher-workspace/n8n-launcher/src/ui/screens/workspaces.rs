@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::{button, column, container, row, text, Space};
+use iced::widget::{Space, button, column, container, row, stack, text};
 use iced::{Element, Length};
 
 use crate::app::Message;
@@ -295,7 +295,20 @@ pub fn view<'a>(
     }
 
     let _ = pending_delete; // modale de suppression gérée par `overlay`, hors scrollable
-    page.into()
+
+    // Bouton invisible de fond : capte les clics sur le vide de l'écran pour la
+    // détection de double-clic (création directe). Il est placé derrière le
+    // contenu (premier enfant du stack), donc les clics sur une carte ou un
+    // bouton remontent au widget concerné et n'atteignent pas le fond.
+    stack![
+        button(text(""))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_press(Message::MousePressed)
+            .style(theme::button_invisible),
+        container(page).width(Length::Fill).height(Length::Fill),
+    ]
+    .into()
 }
 
 /// Modale à empiler hors scrollable (sur un `stack`), si présente.
@@ -368,7 +381,9 @@ fn create_modal<'a>(state: &'a State) -> Element<'a, Message> {
                 text("Créer un workspace").size(FontSize::XL),
             ]
             .spacing(Spacing::MD - 2.0),
-            text("Nom du nouveau workspace").size(FontSize::SM).style(theme::muted_text),
+            text("Nom du nouveau workspace")
+                .size(FontSize::SM)
+                .style(theme::muted_text),
             Space::new().height(Spacing::XS - 1.0),
             components::input::input("Mon workspace", &state.edit_name, |v| {
                 Message::Workspaces(WorkspaceMessage::CreateNameChanged(v))
@@ -475,7 +490,9 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     // Méta contextuelle (port, activité).
     let meta = column![
         row![
-            text("n8n").size(FontSize::SM - 1.0).style(theme::muted_text),
+            text("n8n")
+                .size(FontSize::SM - 1.0)
+                .style(theme::muted_text),
             text("·").size(FontSize::SM - 1.0).style(theme::muted_text),
             text(format!("port {}", ws.port))
                 .size(FontSize::SM - 1.0)
@@ -492,14 +509,9 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     // Barre d'actions en bas de carte.
     let actions = card_actions_front(ws, is_busy);
 
-    let body = column![
-        title,
-        meta,
-        Space::new().height(Length::Fill),
-        actions,
-    ]
-    .spacing(Spacing::MD)
-    .height(Length::Fill);
+    let body = column![title, meta, Space::new().height(Length::Fill), actions,]
+        .spacing(Spacing::MD)
+        .height(Length::Fill);
 
     let card = container(
         row![
@@ -512,15 +524,7 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     .height(Length::Fixed(CARD_HEIGHT))
     .style(theme::card_with_tone(info.tone));
 
-    // Bouton invisible : consomme les clics sur la carte (y compris zone vide)
-    // pour qu'ils ne remontent pas au bouton de fond (double-clic création).
-    button(card)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(0)
-        .on_press(Message::WorkspaceCardClick)
-        .style(theme::button_invisible)
-        .into()
+    card.into()
 }
 
 /// Barre d'actions d'une carte face avant.
@@ -530,17 +534,35 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
 /// Les icônes Git / Settings / Trash restent secondaires et neutres.
 fn card_actions_front<'a>(ws: &'a Workspace, is_busy: bool) -> Element<'a, Message> {
     if is_busy {
-        return row![text("Opération en cours…")
-            .size(FontSize::SM)
-            .style(theme::muted_text)]
+        return row![
+            text("Opération en cours…")
+                .size(FontSize::SM)
+                .style(theme::muted_text)
+        ]
         .into();
     }
 
     let (glyph, kind, color) = match ws.state {
-        WorkspaceState::RUNNING => (Icon::Stop, components::button::ButtonKind::Ghost, theme::DANGER),
-        WorkspaceState::STARTING => (Icon::Clock, components::button::ButtonKind::Ghost, theme::DISABLED),
-        WorkspaceState::ERROR => (Icon::Update, components::button::ButtonKind::Primary, theme::ON_ACCENT),
-        _ => (Icon::Play, components::button::ButtonKind::Primary, theme::ON_ACCENT),
+        WorkspaceState::RUNNING => (
+            Icon::Stop,
+            components::button::ButtonKind::Ghost,
+            theme::DANGER,
+        ),
+        WorkspaceState::STARTING => (
+            Icon::Clock,
+            components::button::ButtonKind::Ghost,
+            theme::DISABLED,
+        ),
+        WorkspaceState::ERROR => (
+            Icon::Update,
+            components::button::ButtonKind::Primary,
+            theme::ON_ACCENT,
+        ),
+        _ => (
+            Icon::Play,
+            components::button::ButtonKind::Primary,
+            theme::ON_ACCENT,
+        ),
     };
 
     let primary: Element<'a, Message> = components::button::icon_action::<Message>(
@@ -611,8 +633,6 @@ fn card_actions_front<'a>(ws: &'a Workspace, is_busy: bool) -> Element<'a, Messa
     .align_y(iced::alignment::Vertical::Center)
     .into()
 }
-
-
 
 /// Suggère un nom de dépôt GitHub à partir du nom du workspace.
 ///
@@ -731,39 +751,29 @@ fn card_view_back<'a>(
     } else {
         // Lien discret : réinitialisation (confirmation en modale à l'étape suivante).
         iced::widget::button(text("Réinitialiser…").size(FontSize::SM))
-            .on_press(Message::Workspaces(WorkspaceMessage::ResetGit(ws.id.clone())))
+            .on_press(Message::Workspaces(WorkspaceMessage::ResetGit(
+                ws.id.clone(),
+            )))
             .padding([Spacing::XS, 0.0])
             .style(components::button::bare_button)
             .into()
     };
 
-    let footer = row![primary, Space::new().width(Length::Fill)]
-        .align_y(iced::alignment::Vertical::Center);
+    let footer =
+        row![primary, Space::new().width(Length::Fill)].align_y(iced::alignment::Vertical::Center);
 
     let card = container(
-        column![
-            header,
-            checklist,
-            Space::new().height(Length::Fill),
-            footer,
-        ]
-        .spacing(Spacing::MD)
-        .height(Length::Fill)
-        .padding(Spacing::LG),
+        column![header, checklist, Space::new().height(Length::Fill), footer,]
+            .spacing(Spacing::MD)
+            .height(Length::Fill)
+            .padding(Spacing::LG),
     )
     .width(Length::Fill)
     .height(Length::Fixed(CARD_HEIGHT))
     .style(theme::card);
 
-    button(card)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(0)
-        .on_press(Message::WorkspaceCardClick)
-        .style(theme::button_invisible)
-        .into()
+    card.into()
 }
-
 
 fn delete_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
     components::modal::<Message>(

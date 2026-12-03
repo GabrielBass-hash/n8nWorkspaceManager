@@ -211,11 +211,11 @@ pub fn primary_action(state: WorkspaceState) -> Option<WorkspaceAction> {
 /// retourné est toujours autorisé pour l'état concerné.
 pub fn card_primary(ws: &Workspace) -> WorkspaceAction {
     match ws.state {
-        WorkspaceState::STOPPED  => WorkspaceAction::Start,
+        WorkspaceState::STOPPED => WorkspaceAction::Start,
         WorkspaceState::STARTING => WorkspaceAction::Open,
-        WorkspaceState::RUNNING  => WorkspaceAction::Stop,
+        WorkspaceState::RUNNING => WorkspaceAction::Stop,
         WorkspaceState::STOPPING => WorkspaceAction::Open,
-        WorkspaceState::ERROR    => WorkspaceAction::Start,
+        WorkspaceState::ERROR => WorkspaceAction::Start,
     }
 }
 
@@ -231,10 +231,10 @@ pub fn card_secondary(ws: &Workspace) -> Option<WorkspaceAction> {
 /// Libellé contextuel de l'action primaire, par état.
 pub fn card_primary_label(ws: &Workspace) -> &'static str {
     match ws.state {
-        WorkspaceState::STOPPED  => "Démarrer",
-        WorkspaceState::RUNNING  => "Arrêter",
+        WorkspaceState::STOPPED => "Démarrer",
+        WorkspaceState::RUNNING => "Arrêter",
         WorkspaceState::STARTING => "Démarrage…",
-        WorkspaceState::ERROR    => "Réessayer",
+        WorkspaceState::ERROR => "Réessayer",
         _ => "Ouvrir",
     }
 }
@@ -594,11 +594,11 @@ mod tests {
         // card_primary doit respecter can_start/can_stop/can_open pour
         // chaque état — seule source de vérité pour le CTA carte.
         let cases = [
-            (WorkspaceState::STOPPED,  WorkspaceAction::Start),
+            (WorkspaceState::STOPPED, WorkspaceAction::Start),
             (WorkspaceState::STARTING, WorkspaceAction::Open),
-            (WorkspaceState::RUNNING,  WorkspaceAction::Stop),
+            (WorkspaceState::RUNNING, WorkspaceAction::Stop),
             (WorkspaceState::STOPPING, WorkspaceAction::Open),
-            (WorkspaceState::ERROR,    WorkspaceAction::Start),
+            (WorkspaceState::ERROR, WorkspaceAction::Start),
         ];
         for (state, expected) in cases {
             let ws = Workspace {
@@ -616,7 +616,7 @@ mod tests {
             match action {
                 WorkspaceAction::Start => assert!(can_start(state)),
                 WorkspaceAction::Stop => assert!(can_stop(state)),
-                WorkspaceAction::Open => {},
+                WorkspaceAction::Open => {}
                 _ => panic!("action inattendue {:?}", action),
             }
         }
@@ -649,10 +649,22 @@ mod tests {
 
     #[test]
     fn test_card_primary_label() {
-        let stopped = Workspace { state: WorkspaceState::STOPPED, ..Default::default() };
-        let running = Workspace { state: WorkspaceState::RUNNING, ..Default::default() };
-        let starting = Workspace { state: WorkspaceState::STARTING, ..Default::default() };
-        let error = Workspace { state: WorkspaceState::ERROR, ..Default::default() };
+        let stopped = Workspace {
+            state: WorkspaceState::STOPPED,
+            ..Default::default()
+        };
+        let running = Workspace {
+            state: WorkspaceState::RUNNING,
+            ..Default::default()
+        };
+        let starting = Workspace {
+            state: WorkspaceState::STARTING,
+            ..Default::default()
+        };
+        let error = Workspace {
+            state: WorkspaceState::ERROR,
+            ..Default::default()
+        };
         assert_eq!(card_primary_label(&stopped), "Démarrer");
         assert_eq!(card_primary_label(&running), "Arrêter");
         assert_eq!(card_primary_label(&starting), "Démarrage…");

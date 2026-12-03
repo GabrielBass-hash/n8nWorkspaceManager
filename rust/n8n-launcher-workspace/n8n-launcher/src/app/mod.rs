@@ -341,8 +341,6 @@ pub enum Message {
     CheckGitHubAccess,
     /// Clic souris (détection double-clic sur l'espace vide des workspaces).
     MousePressed,
-    /// Clic sur une carte workspace : consommé, ne doit pas remonter au fond.
-    WorkspaceCardClick,
     /// Mises à jour vérifiées.
     UpdatesChecked(Result<(String, bool), String>),
 }
@@ -512,10 +510,6 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                 }
                 state.last_click = Some(now);
             }
-        }
-        Message::WorkspaceCardClick => {
-            // Clic sur une carte : consommé, ne déclenche pas le double-clic
-            // de création sur le fond vide.
         }
         Message::TokenSaved(result) => match result {
             Ok(cleared) => {
@@ -884,13 +878,19 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                 WorkspaceAction::Start => {
                     state.workspaces_screen.busy.insert(id.clone());
                     return workspace_op(state, id, "Démarrage", |manager, id| {
-                        manager.start(id).map(|_| ()).map_err(WorkspaceOpError::Other)
+                        manager
+                            .start(id)
+                            .map(|_| ())
+                            .map_err(WorkspaceOpError::Other)
                     });
                 }
                 WorkspaceAction::Stop => {
                     state.workspaces_screen.busy.insert(id.clone());
                     return workspace_op(state, id, "Arrêt", |manager, id| {
-                        manager.stop(id).map(|_| ()).map_err(WorkspaceOpError::Other)
+                        manager
+                            .stop(id)
+                            .map(|_| ())
+                            .map_err(WorkspaceOpError::Other)
                     });
                 }
                 _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
@@ -1062,9 +1062,6 @@ pub fn subscription(state: &LauncherState) -> iced::Subscription<Message> {
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
                 Some(Message::KeyPressed(key))
             }
-            // Le clic souris n'est plus écouté globalement : le double-clic de création
-            // ne doit se déclencher que sur le fond vide de l'écran Workspaces (via
-            // un bouton de fond transparent), pas sur une carte ou un bouton.
             _ => None,
         }),
     ];
