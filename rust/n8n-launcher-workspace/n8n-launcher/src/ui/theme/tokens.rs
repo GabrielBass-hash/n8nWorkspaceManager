@@ -65,6 +65,17 @@ impl FontSize {
     pub const DISPLAY: f32 = 27.0;
 }
 
+/// Dimensions d'une carte workspace (portrait : moins large, plus long).
+pub struct Card;
+
+impl Card {
+    /// Largeur fixe de chaque carte (format portrait).
+    pub const WIDTH: f32 = 280.0;
+    /// Hauteur fixe : identique face avant et face arrière pour éviter tout
+    /// saut de taille au flip Git.
+    pub const HEIGHT: f32 = 400.0;
+}
+
 /// Breakpoints responsive de la grille de cartes.
 pub struct Breakpoint;
 
