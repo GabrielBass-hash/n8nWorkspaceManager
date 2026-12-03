@@ -319,6 +319,20 @@ pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// Bouton totalement invisible : zone de capture de clic sans aucun rendu.
+/// Utile pour détecter un clic sur le fond vide sans bloquer les enfants.
+pub fn button_invisible(_theme: &Theme, _status: button::Status) -> button::Style {
+    button::Style {
+        background: None,
+        border: iced::Border {
+            color: iced::Color::TRANSPARENT,
+            width: 0.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 /// Bouton d'entrée texte.
 pub fn input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     let focused = matches!(status, text_input::Status::Focused { .. });

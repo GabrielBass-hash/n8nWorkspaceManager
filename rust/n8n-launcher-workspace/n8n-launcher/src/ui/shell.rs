@@ -3,7 +3,7 @@
 //! Pure présentation ; aucune logique métier. Les écrans vivent dans
 //! `screens`, les règles dans `workspaces::status`.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text};
+use iced::widget::{Space, button, column, container, row, scrollable, stack, text};
 use iced::{Element, Length};
 
 use crate::app::{LauncherState, Message, status_line};
@@ -103,13 +103,24 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
         Screen::Settings => screens::settings::view(&state.settings),
     };
 
-    let base = scrollable(
-        container(inner)
+    let base = stack![
+        // Bouton invisible de fond : capte les clics sur le vide de l'écran
+        // pour la détection de double-clic (création directe). Les clics sur
+        // une carte ou un bouton sont consommés par cet élément et ne
+        // remontent pas ici.
+        button(text(""))
             .width(Length::Fill)
-            .padding([Spacing::PAGE_Y, Spacing::PAGE_X]),
-    )
-    .id(crate::ui::ids::wid(crate::ui::ids::CONTENT_SCROLL))
-    .height(Length::Fill);
+            .height(Length::Fill)
+            .on_press(Message::MousePressed)
+            .style(theme::button_invisible),
+        scrollable(
+            container(inner)
+                .width(Length::Fill)
+                .padding([Spacing::PAGE_Y, Spacing::PAGE_X]),
+        )
+        .id(crate::ui::ids::wid(crate::ui::ids::CONTENT_SCROLL))
+        .height(Length::Fill),
+    ];
 
     // Les modales s'empilent HORS du scrollable (sinon contenu comprimé).
     if state.screen == Screen::Workspaces

@@ -341,6 +341,8 @@ pub enum Message {
     CheckGitHubAccess,
     /// Clic souris (détection double-clic sur l'espace vide des workspaces).
     MousePressed,
+    /// Clic sur une carte workspace : consommé, ne doit pas remonter au fond.
+    WorkspaceCardClick,
     /// Mises à jour vérifiées.
     UpdatesChecked(Result<(String, bool), String>),
 }
@@ -510,6 +512,10 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
                 }
                 state.last_click = Some(now);
             }
+        }
+        Message::WorkspaceCardClick => {
+            // Clic sur une carte : consommé, ne déclenche pas le double-clic
+            // de création sur le fond vide.
         }
         Message::TokenSaved(result) => match result {
             Ok(cleared) => {
@@ -1056,9 +1062,9 @@ pub fn subscription(state: &LauncherState) -> iced::Subscription<Message> {
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
                 Some(Message::KeyPressed(key))
             }
-            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
-                Some(Message::MousePressed)
-            }
+            // Le clic souris n'est plus écouté globalement : le double-clic de création
+            // ne doit se déclencher que sur le fond vide de l'écran Workspaces (via
+            // un bouton de fond transparent), pas sur une carte ou un bouton.
             _ => None,
         }),
     ];

@@ -501,7 +501,7 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     .spacing(Spacing::MD)
     .height(Length::Fill);
 
-    container(
+    let card = container(
         row![
             accent,
             container(body).padding(Spacing::LG).width(Length::Fill),
@@ -510,8 +510,17 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     )
     .width(Length::Fill)
     .height(Length::Fixed(CARD_HEIGHT))
-    .style(theme::card_with_tone(info.tone))
-    .into()
+    .style(theme::card_with_tone(info.tone));
+
+    // Bouton invisible : consomme les clics sur la carte (y compris zone vide)
+    // pour qu'ils ne remontent pas au bouton de fond (double-clic création).
+    button(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(0)
+        .on_press(Message::WorkspaceCardClick)
+        .style(theme::button_invisible)
+        .into()
 }
 
 /// Barre d'actions d'une carte face avant.
@@ -731,7 +740,7 @@ fn card_view_back<'a>(
     let footer = row![primary, Space::new().width(Length::Fill)]
         .align_y(iced::alignment::Vertical::Center);
 
-    container(
+    let card = container(
         column![
             header,
             checklist,
@@ -744,8 +753,15 @@ fn card_view_back<'a>(
     )
     .width(Length::Fill)
     .height(Length::Fixed(CARD_HEIGHT))
-    .style(theme::card)
-    .into()
+    .style(theme::card);
+
+    button(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(0)
+        .on_press(Message::WorkspaceCardClick)
+        .style(theme::button_invisible)
+        .into()
 }
 
 
