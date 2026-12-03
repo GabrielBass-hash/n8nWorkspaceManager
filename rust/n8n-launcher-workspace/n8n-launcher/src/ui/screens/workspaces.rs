@@ -12,7 +12,7 @@ use crate::app::Message;
 use crate::core::models::{Workspace, WorkspaceState};
 use crate::ui::components;
 use crate::ui::icons::Icon;
-use crate::ui::theme::{self, Card, FontSize, Spacing};
+use crate::ui::theme::{self, FontSize, Spacing};
 use crate::workspaces::status::{self, WorkspaceAction};
 use crate::workspaces::status_data::GitCardStatus;
 
@@ -351,12 +351,7 @@ fn grid<'a>(
             let end = (i + cols).min(cards.len());
             let mut r = row![].spacing(Spacing::LG);
             for c in &cards[i..end] {
-                // Centrer chaque carte (largeur fixe) dans sa cellule de grille.
-                r = r.push(
-                    container(card_view(state, c.ws, flipped, git_statuses, token_present))
-                        .width(Length::Fill)
-                        .center_x(Card::WIDTH),
-                );
+                r = r.push(card_view(state, c.ws, flipped, git_statuses, token_present));
             }
             for _ in (end - i)..cols {
                 r = r.push(Space::new().width(Length::Fill));
@@ -481,24 +476,16 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     // au double-clic ; le bouton nom interne consomme ses propres clics pour
     // le renommage et ne remonte pas vers le bouton carte.
     let body = column![title].spacing(Spacing::LG - 2.0);
-    let button_content = button(body)
-        .width(Length::Fill)
-        .padding([Spacing::SM - 2.0, 0.0])
-        .style(components::button::bare_button)
-        .on_press(Message::Workspaces(WorkspaceMessage::CardClicked(
-            ws.id.clone(),
-        )));
-    let centered = container(button_content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill);
-    // Taille fixe : largeur réduite (portrait) et hauteur identique quelle que
-    // soit la face affichée, pour qu'il n'y ait aucun saut de taille au flip.
-    components::card::<Message>(centered)
-        .width(Length::Fixed(Card::WIDTH))
-        .height(Length::Fixed(Card::HEIGHT))
-        .into()
+    components::card::<Message>(
+        button(body)
+            .width(Length::Fill)
+            .padding([Spacing::SM - 2.0, 0.0])
+            .style(components::button::bare_button)
+            .on_press(Message::Workspaces(WorkspaceMessage::CardClicked(
+                ws.id.clone(),
+            ))),
+    )
+    .into()
 }
 
 /// Suggère un nom de dépôt GitHub à partir du nom du workspace.
@@ -745,17 +732,7 @@ fn card_view_back<'a>(
     // La flèche « ← » (dans `content`) ramène à la face avant. On n'enveloppe
     // pas la carte dans un bouton : les champs de saisie et les boutons de la
     // face arrière doivent recevoir leurs propres clics sans flipper la carte.
-    let centered = container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill);
-    // Taille fixe : identique à la face avant pour qu'il n'y ait aucun saut
-    // de taille au flip Git.
-    components::card::<Message>(centered)
-        .width(Length::Fixed(Card::WIDTH))
-        .height(Length::Fixed(Card::HEIGHT))
-        .into()
+    components::card::<Message>(content).into()
 }
 
 fn delete_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
@@ -956,7 +933,10 @@ mod tests {
     fn test_submit_inline_git_config_clears_pending_git_reset() {
         let mut state = State::default();
         // Une réinitialisation Git est en attente pour ce workspace.
-        update(&mut state, &WorkspaceMessage::ResetGit("ws-1".to_string()));
+        update(
+            &mut state,
+            &WorkspaceMessage::ResetGit("ws-1".to_string()),
+        );
         assert_eq!(state.pending_git_reset.as_deref(), Some("ws-1"));
         // L'utilisateur choisit plutôt de créer/pousser le repo :
         // l'attente de réinitialisation doit être levée.

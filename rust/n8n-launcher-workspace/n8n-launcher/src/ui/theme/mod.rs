@@ -52,7 +52,7 @@ pub const SCRIM: Color = color!(0x05080F, 0.78);
 pub const ON_ACCENT: Color = Color::WHITE;
 
 /// Re-exports des tokens purs.
-pub use tokens::{Breakpoint, Card, FontSize, Modal, Radius, Spacing};
+pub use tokens::{Breakpoint, FontSize, Modal, Radius, Spacing};
 
 /// Construit le thème applicatif à partir de notre palette.
 pub fn theme() -> Theme {
