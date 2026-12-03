@@ -453,6 +453,14 @@ mod tests {
             manager.git_remote_url(&ws).as_deref(),
             Some(url.as_str())
         );
+
+        // Changer l'URL du remote : doit être mise à jour (set-url).
+        let url2 = "https://github.com/user/autre.git".to_string();
+        manager.git_init_workspace(&ws, Some(&url2)).unwrap();
+        assert_eq!(
+            manager.git_remote_url(&ws).as_deref(),
+            Some(url2.as_str())
+        );
     }
 }
 
@@ -1048,15 +1056,13 @@ impl WorkspaceManager {
     ) -> Result<(), String> {
         let dir = &workspace.workflows_dir;
         let _ = std::fs::create_dir_all(dir);
-        let already_repo = crate::git::manager::git_is_repo(dir);
-        if !already_repo {
-            crate::git::manager::git_init(dir, None, Some("dev"));
-        } else {
-            // S'assurer que la branche `dev` existe et est active, même sur un
-            // dépôt déjà initialisé (ex. après une réinitialisation Git).
-            let _ = crate::git::manager::ensure_workspace_branch(dir, "dev");
-        }
+        // Toujours s'assurer que le répertoire est son propre dépôt git :
+        // `git init` est idempotent sur un dépôt existant. On ne se fie pas à
+        // `git_is_repo` seul : un dépôt parent ferait croire à tort que le
+        // répertoire est déjà initialisé, puis `git remote add` échouerait.
+        crate::git::manager::git_init(dir, None, Some("dev"));
         crate::git::manager::ensure_local_excludes(dir);
+        let _ = crate::git::manager::ensure_workspace_branch(dir, "dev");
 
         if let Some(url) = remote_url {
             // Idempotence : si `origin` est déjà configuré, on ne recrée pas le
