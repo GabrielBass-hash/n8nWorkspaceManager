@@ -130,16 +130,16 @@ mod tests {
         let (store, _) = make_store(tmpdir.path());
         let docker = DockerManager::new("docker");
         let manager = WorkspaceManager::new(&store, &docker);
-        // Premier workspace : port 5678 (libre).
+        // Premier workspace : port de départ (5678 s'il est libre, sinon le premier libre au-dessus).
         let w1 = manager
             .create("Premier", tmpdir.path().join("ws1"), None, None, None)
             .unwrap();
-        assert_eq!(w1.port, 5678);
-        // Second workspace sans port explicite : génération dynamique, doit différer de 5678.
+        assert!(w1.port >= 5678);
+        // Second workspace sans port explicite : génération dynamique, doit différer du premier.
         let w2 = manager
             .create("Second", tmpdir.path().join("ws2"), None, None, None)
             .unwrap();
-        assert_ne!(w2.port, 5678);
+        assert_ne!(w2.port, w1.port);
         assert!(w2.port >= 5678);
     }
 

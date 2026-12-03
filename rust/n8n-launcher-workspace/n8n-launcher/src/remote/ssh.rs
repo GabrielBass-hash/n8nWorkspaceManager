@@ -264,8 +264,10 @@ mod tests {
 
     #[test]
     fn test_ssh_run_unreachable() {
-        // No ssh server; should error rather than panic
-        let c = cfg();
+        // Port délibérément fermé : ssh_run doit renvoyer une erreur (jamais
+        // de panique), que le runner expose ou non un sshd sur le port 22.
+        let mut c = cfg();
+        c.ssh_port = 22222;
         let res = ssh_run(&c, "echo hi");
         assert!(res.is_err());
     }
@@ -330,9 +332,10 @@ mod tests {
 
     #[test]
     fn test_write_remote_file_auto_small_content_fails_on_ssh() {
-        let c = cfg();
-        // Petit contenu : passe par write_remote_file -> ssh_run, qui échoue
-        // sans serveur SSH, mais couvre le chemin.
+        // Petit contenu : passe par write_remote_file -> ssh_run. Port fermé
+        // pour que l'échec soit déterministe, indépendamment du runner.
+        let mut c = cfg();
+        c.ssh_port = 22222;
         let res = write_remote_file_auto(&c, "/tmp/test", "small");
         assert!(res.is_err());
     }
@@ -369,7 +372,11 @@ mod tests {
 
         let prev = std::env::var("PATH").unwrap_or_default();
         // `;` sur Windows, `:` ailleurs.
-        let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
+        let sep = if cfg!(target_os = "windows") {
+            ";"
+        } else {
+            ":"
+        };
         let new_path = format!("{}{}{}", bin.display(), sep, prev);
         unsafe { std::env::set_var("PATH", &new_path) };
         f(tmp.path());

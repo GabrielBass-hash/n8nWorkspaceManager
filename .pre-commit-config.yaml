@@ -9,3 +9,30 @@ repos:
       - id: check-added-large-files
       - id: check-merge-conflict
       - id: check-symlinks
+
+  # Garde-fous Rust, calés sur le CI (.github/workflows/rust.yml).
+  # Chaque hook s'exécute depuis la racine du workspace Cargo pour correspondre
+  # exactement aux `defaults.working-directory` des jobs CI.
+  # Pre-commit = retour rapide (fmt + clippy + tests lib). CI garde la totale
+  # (msrv, coverage llvm-cov, matrix multi-OS, integration Docker, build,
+  # smoke --self-test, deny, audit).
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt --check
+        entry: sh
+        language: system
+        args: ["-c", "cd rust/n8n-launcher-workspace && cargo fmt --check"]
+        files: \.rs$
+      - id: cargo-clippy
+        name: cargo clippy -D warnings
+        entry: sh
+        language: system
+        args: ["-c", "cd rust/n8n-launcher-workspace && cargo clippy --workspace --all-features --all-targets -- -D warnings"]
+        files: \.rs$
+      - id: cargo-test-lib
+        name: cargo test --lib (workspace)
+        entry: sh
+        language: system
+        args: ["-c", "cd rust/n8n-launcher-workspace && cargo test --lib --workspace --all-features"]
+        files: \.rs$
