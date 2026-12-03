@@ -369,6 +369,26 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
         ]
         .spacing(Spacing::SM - 2.0)
     } else {
+        // Bouton Git : visible directement dans l'en-tête de la carte (si git.enabled).
+        let git_button: Element<'a, Message> = if ws.git.enabled {
+            button(
+                iced::widget::row![
+                    components::icon::<Message>(Icon::Git, 14.0, theme::ACCENT),
+                    text("Git").size(FontSize::SM),
+                ]
+                .spacing(Spacing::SM - 1.0)
+                .align_y(iced::alignment::Vertical::Center),
+            )
+            .on_press(Message::Workspaces(WorkspaceMessage::ToggleGit(
+                ws.id.clone(),
+            )))
+            .padding([Spacing::XS, Spacing::SM])
+            .style(components::button::ghost_button)
+            .into()
+        } else {
+            Space::new().into()
+        };
+
         column![
             row![
                 button(text(ws.name.clone()).size(FontSize::LG))
@@ -377,6 +397,7 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
                     .style(components::button::bare_button),
                 Space::new().width(Length::Fill),
                 status_pill,
+                git_button,
                 button(
                     iced::widget::row![components::icon::<Message>(
                         Icon::Settings,
@@ -404,7 +425,7 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
                 .padding([Spacing::XS, Spacing::SM - 1.0])
                 .style(components::button::bare_button),
             ]
-            .spacing(Spacing::MD - 2.0)
+            .spacing(Spacing::SM)
             .align_y(iced::alignment::Vertical::Center),
             text(status::summary_line(ws))
                 .size(FontSize::SM - 1.0)
@@ -413,33 +434,10 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
         .spacing(Spacing::SM - 2.0)
     };
 
-    // Bouton Git : remplace l'ancien badge non cliquable.
-    let git_button: Element<'a, Message> = if ws.git.enabled {
-        button(
-            iced::widget::row![
-                components::icon::<Message>(Icon::Git, 14.0, theme::ACCENT),
-                text("Git").size(FontSize::SM),
-            ]
-            .spacing(Spacing::SM - 1.0)
-            .align_y(iced::alignment::Vertical::Center),
-        )
-        .on_press(Message::Workspaces(WorkspaceMessage::ToggleGit(
-            ws.id.clone(),
-        )))
-        .padding([Spacing::XS, Spacing::SM - 1.0])
-        .style(components::button::ghost_button)
-        .into()
-    } else {
-        // Pas de bouton Git si git non activé
-        Space::new().into()
-    };
-
-    let badges = row![git_button].spacing(Spacing::SM - 2.0);
-
     // Le clic sur le corps de la carte (hors bouton nom) lance le workspace
     // au double-clic ; le bouton nom interne consomme ses propres clics pour
     // le renommage et ne remonte pas vers le bouton carte.
-    let body = column![title, badges].spacing(Spacing::LG - 2.0);
+    let body = column![title].spacing(Spacing::LG - 2.0);
     components::card::<Message>(
         button(body)
             .width(Length::Fill)
