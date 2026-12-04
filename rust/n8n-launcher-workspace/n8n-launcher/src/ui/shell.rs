@@ -31,10 +31,6 @@ fn header(state: &LauncherState) -> Element<'_, Message> {
             "Vos workspaces",
             "Gérez vos instances n8n isolées, leur base et leur synchronisation.",
         ),
-        Screen::WorkspaceDetail => (
-            "Détail du workspace",
-            "Git, CI, base de données et serveur distant.",
-        ),
         Screen::Journal => (
             "Journal",
             "Événements récents du lanceur et des workspaces.",
@@ -48,24 +44,22 @@ fn header(state: &LauncherState) -> Element<'_, Message> {
     ]
     .spacing(Spacing::XS);
 
-    let action: Element<'_, Message> =
-        if matches!(state.screen, Screen::Workspaces | Screen::WorkspaceDetail) {
-            // Pas de bouton "Nouveau" dans l'en-tête : le clic sur l'espace vide
-            // (état vide) crée directement une carte avec le sample name. La fiche
-            // détaillée porte son propre bouton « Retour ».
-            Space::new().width(0.0).into()
+    let action: Element<'_, Message> = if matches!(state.screen, Screen::Workspaces) {
+        // Pas de bouton "Nouveau" dans l'en-tête : le clic sur l'espace vide
+        // (état vide) crée directement une carte avec le sample name.
+        Space::new().width(0.0).into()
+    } else {
+        let msg = if state.screen == Screen::Journal {
+            Message::Journal(screens::journal::JournalMessage::Refresh)
         } else {
-            let msg = if state.screen == Screen::Journal {
-                Message::Journal(screens::journal::JournalMessage::Refresh)
-            } else {
-                Message::Settings(screens::settings::SettingsMessage::CheckUpdates)
-            };
-            button(text("Actualiser").size(FontSize::MD))
-                .on_press(msg)
-                .padding([Spacing::MD - 1.0, Spacing::LG])
-                .style(theme::ghost_button)
-                .into()
+            Message::Settings(screens::settings::SettingsMessage::CheckUpdates)
         };
+        button(text("Actualiser").size(FontSize::MD))
+            .on_press(msg)
+            .padding([Spacing::MD - 1.0, Spacing::LG])
+            .style(theme::ghost_button)
+            .into()
+    };
 
     let top = row![heading, Space::new().width(Length::Fill), action]
         .spacing(Spacing::XL - 4.0)
@@ -92,13 +86,11 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
             screens::workspaces::view(
                 &state.workspaces_screen,
                 &state.workspaces,
-                pending_delete(state),
                 &state.workspaces_screen.flipped,
                 &state.git_statuses,
                 state.token_present,
             )
         }
-        Screen::WorkspaceDetail => screens::workspace_detail::view(&state.workspace_detail),
         Screen::Journal => screens::journal::view(&state.journal),
         Screen::Settings => screens::settings::view(&state.settings),
     };
@@ -110,32 +102,7 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
     )
     .id(crate::ui::ids::wid(crate::ui::ids::CONTENT_SCROLL))
     .height(Length::Fill);
-
-    // Les modales s'empilent HORS du scrollable (sinon contenu comprimé).
-    if state.screen == Screen::Workspaces
-        && let Some(overlay) = screens::workspaces::overlay(
-            &state.workspaces_screen,
-            &state.workspaces,
-            &state.workspaces_screen.flipped,
-            &state.git_statuses,
-            state.token_present,
-            pending_delete(state),
-        )
-    {
-        return iced::widget::stack![base, overlay].into();
-    }
     base.into()
-}
-
-fn pending_delete(state: &LauncherState) -> Option<(&str, &str)> {
-    let id = state.workspaces_screen.pending_delete.as_deref()?;
-    let name = state
-        .workspaces
-        .iter()
-        .find(|ws| ws.id == id)
-        .map(|ws| ws.name.as_str())
-        .unwrap_or(id);
-    Some((id, name))
 }
 
 // --- Pied de page ------------------------------------------------------------

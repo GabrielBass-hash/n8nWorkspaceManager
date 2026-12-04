@@ -56,9 +56,8 @@ pub struct ServerStatus {
 
 /// État Git synthétique affiché au dos d'une carte workspace.
 ///
-/// Tous les champs sont dérivés d'une sonde git locale synchrone (même modèle
-/// que `app::open_detail`) : le flip de la carte doit être instantané, sans
-/// attendre une requête Docker ou réseau.
+/// Tous les champs sont dérivés d'une sonde git locale synchrone : le flip de
+/// la carte doit être instantané, sans attendre une requête Docker ou réseau.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitCardStatus {
     /// Dépôt git présent sur le dossier de workflows.

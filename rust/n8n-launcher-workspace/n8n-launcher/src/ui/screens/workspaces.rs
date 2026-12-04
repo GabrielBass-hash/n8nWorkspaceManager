@@ -29,8 +29,6 @@ pub struct State {
     pub pending_delete: Option<String>,
     /// ID du workspace dont la réinitialisation Git est en attente de confirmation.
     pub reset_confirm_id: Option<String>,
-    /// Modale de création ouverte.
-    pub create_open: bool,
     /// Id du workspace dont le nom est édité en ligne (renommage).
     pub renaming: Option<String>,
     /// Opération réversible en attente d'annulation (action, id, état avant).
@@ -47,12 +45,6 @@ impl State {
     /// Réinitialise l'éditeur de nom (création ou renommage).
     pub fn reset_edit(&mut self) {
         self.renaming = None;
-        self.edit_name.clear();
-    }
-
-    /// Ferme la modale de création et vide le nom saisi.
-    pub fn close_create(&mut self) {
-        self.create_open = false;
         self.edit_name.clear();
     }
 
@@ -74,15 +66,7 @@ pub enum WorkspaceMessage {
     SearchChanged(String),
     /// Filtre modifié.
     FilterChanged(Option<WorkspaceState>),
-    /// Ouvrir la modale de création de workspace.
-    CreateOpen,
-    /// Nom saisi dans la modale de création.
-    CreateNameChanged(String),
-    /// Valider la création de workspace.
-    CreateSubmit,
-    /// Annuler la création de workspace.
-    CreateCancel,
-    /// Nom saisi lors du renommage (clic sur le nom dans la fiche détail).
+    /// Nom saisi lors du renommage (clic sur le nom dans la carte).
     NameChanged(String),
     /// Demander le renommage d'un workspace (clic sur son nom).
     Rename(String),
@@ -90,8 +74,6 @@ pub enum WorkspaceMessage {
     SubmitRename,
     /// Annuler l'édition du nom en cours.
     CancelRename,
-    /// Ouvrir la fiche détaillée d'un workspace.
-    ShowDetails(String),
     /// Demander la suppression.
     RequestDelete(String),
     /// Annuler la suppression.
@@ -121,20 +103,12 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
     match message {
         WorkspaceMessage::SearchChanged(v) => state.search = v.clone(),
         WorkspaceMessage::FilterChanged(f) => state.filter = *f,
-        WorkspaceMessage::CreateOpen => {
-            state.create_open = true;
-            state.edit_name.clear();
-        }
-        WorkspaceMessage::CreateNameChanged(v) => state.edit_name = v.clone(),
-        WorkspaceMessage::CreateSubmit => {}
-        WorkspaceMessage::CreateCancel => state.close_create(),
         WorkspaceMessage::NameChanged(v) => state.edit_name = v.clone(),
         WorkspaceMessage::Rename(id) => {
             state.renaming = Some(id.clone());
         }
         WorkspaceMessage::SubmitRename => {}
         WorkspaceMessage::CancelRename => state.reset_edit(),
-        WorkspaceMessage::ShowDetails(_) => {}
         WorkspaceMessage::RequestDelete(id) => state.pending_delete = Some(id.clone()),
         WorkspaceMessage::CancelDelete => state.pending_delete = None,
         WorkspaceMessage::ConfirmDelete(_) => state.pending_delete = None,
@@ -218,7 +192,6 @@ pub const FILTERS: [(&str, Option<WorkspaceState>); 5] = [
 pub fn view<'a>(
     state: &'a State,
     workspaces: &'a [Workspace],
-    pending_delete: Option<(&'a str, &'a str)>,
     flipped: &'a HashSet<String>,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
     token_present: bool,
@@ -273,11 +246,8 @@ pub fn view<'a>(
         if workspaces.is_empty() {
             page = page.push(components::empty_state::<Message>(
                 "Aucun workspace pour le moment",
-                "Démarrez votre première instance n8n en un clic.",
-                Some((
-                    "Créer un workspace",
-                    Message::Workspaces(WorkspaceMessage::CreateOpen),
-                )),
+                "Double-cliquez sur l'espace vide pour créer votre premier workspace.",
+                None,
             ));
         } else {
             page = page.push(components::empty_state::<Message>(
@@ -294,107 +264,11 @@ pub fn view<'a>(
         page = page.push(grid(state, cards, flipped, git_statuses, token_present));
     }
 
-    let _ = pending_delete; // modale de suppression gérée par `overlay`, hors scrollable
-
     container(page).width(Length::Fill).into()
 }
 
-/// Modale à empiler hors scrollable (sur un `stack`), si présente.
-pub fn overlay<'a>(
-    state: &'a State,
-    workspaces: &'a [Workspace],
-    _flipped: &'a HashSet<String>,
-    _git_statuses: &'a HashMap<String, GitCardStatus>,
-    _token_present: bool,
-    pending_delete: Option<(&'a str, &'a str)>,
-) -> Option<Element<'a, Message>> {
-    // Modale de confirmation de réinitialisation Git.
-    if let Some(id) = &state.reset_confirm_id {
-        let name = workspaces
-            .iter()
-            .find(|ws| ws.id == *id)
-            .map(|ws| ws.name.as_str())
-            .unwrap_or(id);
-        return Some(reset_confirm_modal(id, name));
-    }
-    // Modale de création (prioritaire sur la suppression).
-    if state.create_open {
-        return Some(create_modal(state));
-    }
-    // Modale de suppression.
-    if let Some((id, name)) = pending_delete {
-        return Some(delete_modal(id, name));
-    }
-    None
-}
-
-/// Modale de confirmation de réinitialisation Git d'un workspace.
-fn reset_confirm_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
-    components::modal::<Message>(
-        column![
-            row![
-                components::icon::<Message>(Icon::Warning, FontSize::TITLE - 4.0, theme::DANGER),
-                text("Réinitialiser Git ?").size(FontSize::XL),
-            ]
-            .spacing(Spacing::MD - 2.0),
-            text(format!(
-                "Cela supprimera le dépôt Git (.git) de « {name} ». L'historique local sera perdu.\nLes workflows exportés dans n8nPipelines/ restent sur le disque."
-            ))
-            .size(FontSize::MD)
-            .style(theme::muted_text),
-            Space::new().height(Spacing::SM),
-            row![
-                components::button::ghost::<Message>(
-                    "Annuler",
-                    Message::Workspaces(WorkspaceMessage::CancelGitReset)
-                ),
-                components::button::danger::<Message>(
-                    "Réinitialiser",
-                    Message::Workspaces(WorkspaceMessage::ConfirmGitReset(id.to_string()))
-                ),
-            ]
-            .spacing(Spacing::MD - 2.0),
-        ]
-        .spacing(Spacing::LG - 2.0),
-        theme::Modal::CONFIRM_WIDTH,
-    )
-}
-
-/// Modale de création d'un workspace (nom uniquement).
-fn create_modal<'a>(state: &'a State) -> Element<'a, Message> {
-    components::modal::<Message>(
-        column![
-            row![
-                components::icon::<Message>(Icon::Workspaces, FontSize::TITLE - 4.0, theme::ACCENT),
-                text("Créer un workspace").size(FontSize::XL),
-            ]
-            .spacing(Spacing::MD - 2.0),
-            text("Nom du nouveau workspace")
-                .size(FontSize::SM)
-                .style(theme::muted_text),
-            Space::new().height(Spacing::XS - 1.0),
-            components::input::input("Mon workspace", &state.edit_name, |v| {
-                Message::Workspaces(WorkspaceMessage::CreateNameChanged(v))
-            })
-            .width(Length::Fill)
-            .id(crate::ui::ids::wid(crate::ui::ids::CREATE_NAME)),
-            Space::new().height(Spacing::MD),
-            row![
-                components::button::ghost::<Message>(
-                    "Annuler",
-                    Message::Workspaces(WorkspaceMessage::CreateCancel)
-                ),
-                components::button::primary::<Message>(
-                    "Créer",
-                    Message::Workspaces(WorkspaceMessage::CreateSubmit)
-                ),
-            ]
-            .spacing(Spacing::MD - 2.0),
-        ]
-        .spacing(Spacing::LG - 2.0),
-        theme::Modal::CONFIRM_WIDTH,
-    )
-}
+// Plus de modale : création par double-clic sur le fond vide,
+// suppression et réinitialisation Git confirmées inline dans la carte.
 
 struct WorkspaceCard<'a> {
     ws: &'a Workspace,
@@ -461,14 +335,23 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
         .height(Length::Fill)
         .style(theme::accent_bar(info.tone));
 
-    // En-tête : nom (cliquable → fiche détaillée) + pastille d'état.
-    let title = row![
+    // En-tête : nom (cliquable → renommer en ligne) + pastille d'état.
+    let is_renaming = state.renaming.as_deref() == Some(&ws.id);
+    let name_edit: Element<'a, Message> = if is_renaming {
+        components::input::input("", &state.edit_name, |v| {
+            Message::Workspaces(WorkspaceMessage::NameChanged(v))
+        })
+        .width(Length::Fill)
+        .into()
+    } else {
         button(text(ws.name.clone()).size(FontSize::LG - 2.0))
-            .on_press(Message::Workspaces(WorkspaceMessage::ShowDetails(
-                ws.id.clone(),
-            )))
+            .on_press(Message::Workspaces(WorkspaceMessage::Rename(ws.id.clone())))
             .padding(0)
-            .style(components::button::bare_button),
+            .style(components::button::bare_button)
+            .into()
+    };
+    let title = row![
+        name_edit,
         Space::new().width(Length::Fill),
         components::pill::<Message>(info.label.clone(), info.tone),
     ]
@@ -494,8 +377,16 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     ]
     .spacing(2.0);
 
-    // Barre d'actions en bas de carte.
-    let actions = card_actions_front(ws, is_busy);
+    // Barre d'actions en bas de carte : actions normales, ou confirmation
+    // inline (suppression / réinitialisation Git) si la carte est en attente.
+    let actions: Element<'a, Message> = match (
+        state.pending_delete.as_deref(),
+        state.reset_confirm_id.as_deref(),
+    ) {
+        (Some(id), _) if id == ws.id => delete_confirm_view(ws),
+        (_, Some(id)) if id == ws.id => reset_confirm_view(ws),
+        _ => card_actions_front(ws, is_busy),
+    };
 
     let body = column![title, meta, Space::new().height(Length::Fill), actions,]
         .spacing(Spacing::MD)
@@ -598,11 +489,6 @@ fn card_actions_front<'a>(ws: &'a Workspace, is_busy: bool) -> Element<'a, Messa
             theme::MUTED,
         ),
         components::button::icon_only::<Message>(
-            Icon::Settings,
-            Message::Workspaces(WorkspaceMessage::ShowDetails(ws.id.clone())),
-            theme::MUTED,
-        ),
-        components::button::icon_only::<Message>(
             Icon::Trash,
             Message::Workspaces(WorkspaceMessage::RequestDelete(ws.id.clone())),
             theme::DANGER,
@@ -616,6 +502,48 @@ fn card_actions_front<'a>(ws: &'a Workspace, is_busy: bool) -> Element<'a, Messa
         secondary,
         Space::new().width(Length::Fill),
         secondary_icons,
+    ]
+    .spacing(Spacing::SM)
+    .align_y(iced::alignment::Vertical::Center)
+    .into()
+}
+
+/// Confirmation inline de suppression d'un workspace (dans la carte, pas de modale).
+fn delete_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
+    row![
+        text(format!("Supprimer « {} » ?", ws.name))
+            .size(FontSize::SM)
+            .style(theme::muted_text),
+        Space::new().width(Length::Fill),
+        components::button::ghost::<Message>(
+            "Annuler",
+            Message::Workspaces(WorkspaceMessage::CancelDelete)
+        ),
+        components::button::danger::<Message>(
+            "Supprimer",
+            Message::Workspaces(WorkspaceMessage::ConfirmDelete(ws.id.clone())),
+        ),
+    ]
+    .spacing(Spacing::SM)
+    .align_y(iced::alignment::Vertical::Center)
+    .into()
+}
+
+/// Confirmation inline de réinitialisation Git d'un workspace (dans la carte, pas de modale).
+fn reset_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
+    row![
+        text(format!("Réinitialiser Git pour « {} » ?", ws.name))
+            .size(FontSize::SM)
+            .style(theme::muted_text),
+        Space::new().width(Length::Fill),
+        components::button::ghost::<Message>(
+            "Annuler",
+            Message::Workspaces(WorkspaceMessage::CancelGitReset)
+        ),
+        components::button::danger::<Message>(
+            "Réinitialiser",
+            Message::Workspaces(WorkspaceMessage::ConfirmGitReset(ws.id.clone())),
+        ),
     ]
     .spacing(Spacing::SM)
     .align_y(iced::alignment::Vertical::Center)
@@ -746,37 +674,6 @@ fn card_view_back<'a>(
     card.into()
 }
 
-fn delete_modal<'a>(id: &'a str, name: &'a str) -> Element<'a, Message> {
-    components::modal::<Message>(
-        column![
-            row![
-                components::icon::<Message>(Icon::Warning, FontSize::TITLE - 4.0, theme::DANGER),
-                text("Supprimer ce workspace ?").size(FontSize::XL),
-            ]
-            .spacing(Spacing::MD - 2.0),
-            text(format!(
-                "« {name} » sera retiré du lanceur. Ses workflows exportés restent sur le disque."
-            ))
-            .size(FontSize::MD)
-            .style(theme::muted_text),
-            Space::new().height(Spacing::SM),
-            row![
-                components::button::ghost::<Message>(
-                    "Annuler",
-                    Message::Workspaces(WorkspaceMessage::CancelDelete)
-                ),
-                components::button::danger::<Message>(
-                    "Supprimer",
-                    Message::Workspaces(WorkspaceMessage::ConfirmDelete(id.to_string()))
-                ),
-            ]
-            .spacing(Spacing::MD - 2.0),
-        ]
-        .spacing(Spacing::LG - 2.0),
-        theme::Modal::CONFIRM_WIDTH,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -836,37 +733,6 @@ mod tests {
     }
 
     #[test]
-    fn test_create_open_opens_modal_and_clears_name() {
-        let mut state = State {
-            edit_name: "ancien nom".to_string(),
-            ..Default::default()
-        };
-        update(&mut state, &WorkspaceMessage::CreateOpen);
-        assert!(state.create_open);
-        assert_eq!(state.edit_name, "");
-    }
-
-    #[test]
-    fn test_create_submit_requires_non_empty_name() {
-        // CreateSubmit avec un nom vide ne doit pas créer (géré par `app`).
-        let mut state = State::default();
-        update(&mut state, &WorkspaceMessage::CreateSubmit);
-        assert!(!state.create_open);
-    }
-
-    #[test]
-    fn test_create_cancel_closes_modal() {
-        let mut state = State {
-            create_open: true,
-            edit_name: "un nom".to_string(),
-            ..Default::default()
-        };
-        update(&mut state, &WorkspaceMessage::CreateCancel);
-        assert!(!state.create_open);
-        assert_eq!(state.edit_name, "");
-    }
-
-    #[test]
     fn test_name_changed_stores_name() {
         let mut state = State::default();
         update(
@@ -918,7 +784,7 @@ mod tests {
         let workspaces: Vec<Workspace> = vec![];
         let flipped = HashSet::new();
         let git_statuses = HashMap::new();
-        let _ = view(&state, &workspaces, None, &flipped, &git_statuses, false);
+        let _ = view(&state, &workspaces, &flipped, &git_statuses, false);
     }
 
     #[test]
@@ -937,13 +803,6 @@ mod tests {
         let workspaces = vec![ws];
         let flipped = HashSet::new();
         let git_statuses = HashMap::new();
-        let _ = view(
-            &state,
-            &workspaces,
-            Some(("ws1", "Test")),
-            &flipped,
-            &git_statuses,
-            true,
-        );
+        let _ = view(&state, &workspaces, &flipped, &git_statuses, true);
     }
 }

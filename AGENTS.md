@@ -100,3 +100,70 @@ n8n-launcher/
 - `core/config.rs` — `ConfigStore` (SQLite), `AppConfig`, `Workspace` models
 - `docker/manager.rs` — `DockerManager`, `resolve_docker_command()`
 - `platform/update_flow.rs` — `UpdateController` (injected callbacks for check/offer/download/install)
+
+
+## UI/UX Constraints — Single-Page Launcher + State-Driven Flip Cards
+
+**Mandatory** design rule for the entire iced GUI, and in particular for any
+new feature tied to an n8n workspace (git, DB, CI/CD, auto-server, monitoring,
+credentials, remote/deploy, …).
+
+### 1. Single page: the launcher
+
+- The main view is the **only** persistent screen. Workspaces, global settings,
+  errors, first-launch, updates, logs — everything is reachable from it.
+- No navigation stack, no secondary routes, no "settings" / "about" / "logs" /
+  "db" / "ci" pages. No placeholder / "coming soon" screens either: a
+  not-yet-ready feature is either absent or rendered as an explicit empty
+  state inside the relevant card.
+- **No overlays. No modals. No compromises.** Nothing is allowed to "fall back"
+  to a scrollable overlay, a popup, or a separate screen — not even long logs
+  or raw dumps. All information **must** fit inside the card, even if that
+  requires a multi-step flow within the card face (see §3).
+
+### 2. The workspace card is the single container
+
+Each workspace is rendered as a **multi-face card**:
+
+- **Front face (default)**: workspace identity, status, primary action, and a
+  row of **aspect buttons** (`Git`, `DB`, `CI/CD`, `Server`, `Monitoring`, …).
+- **Aspect faces**: clicking an aspect button **flips the card** to the matching
+  face. That face holds **both state and configuration** for the aspect.
+  Configuration happens *inside* the face — the user never leaves the card.
+- **Back**: explicit button (+ Escape) to return to the front face. Flip is
+  **explicit**, never hover-only, and flip state is **local per card**.
+
+### 3. Aspect faces are state-driven, multi-step if needed
+
+An aspect face is **not** a single static view. It is a small state machine
+whose current step is derived from the workspace state. Same button, several
+possible faces — all rendered inside the card, no navigation, no overlay.
+
+Normative example — the **Git** aspect:
+
+| Workspace state | Git face shows |
+|---|---|
+| No remote access (missing token / `gh` / SSH) | Prompt to configure credentials **inside the face** |
+| Credentials OK, but no repo | Offer to **create/init the repo**, inline |
+| Repo present, credentials OK | **Full Git state**: branch, remote, dirty/clean, ahead/behind, and action buttons (commit / push / pull / …) |
+
+Aspect faces may chain multiple inline steps (e.g. *missing token → token form →
+token saved → back to repo state*) without ever leaving the card. Long content
+(logs, diffs, raw output) is paginated or windowed **within the face**, not
+escaped to an overlay.
+
+### 4. Normative rule for any future aspect
+
+Any new workspace-bound feature **must**:
+
+1. Add an **aspect button** on the front face of the relevant card.
+2. Implement a **dedicated face** (a small state machine as in §3) holding
+   state + config + actions for that aspect.
+3. **Never** introduce a page, a full-screen modal, a separate wizard, or an
+   overlay for that aspect — no matter how complex. If it doesn't fit, the
+   design is wrong, not the rule.
+
+### 5. First-launch inline
+
+`app::prompt_first_launch()` renders its steps **directly on the launcher page**
+(inline banner / inline card), never as a separate screen or wizard.

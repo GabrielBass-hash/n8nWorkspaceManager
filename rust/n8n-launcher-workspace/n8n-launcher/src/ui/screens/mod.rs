@@ -6,7 +6,6 @@
 pub mod journal;
 pub mod settings;
 pub mod wizard;
-pub mod workspace_detail;
 pub mod workspaces;
 
 /// Écran courant.
@@ -14,8 +13,6 @@ pub mod workspaces;
 pub enum Screen {
     /// Liste des workspaces.
     Workspaces,
-    /// Fiche détaillée d'un workspace (Git / CI / Base / Serveur).
-    WorkspaceDetail,
     /// Journal d'événements.
     Journal,
     /// Réglages.

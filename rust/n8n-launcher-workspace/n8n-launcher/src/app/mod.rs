@@ -16,8 +16,7 @@ use crate::monitoring::events::Event;
 use crate::monitoring::store::EventStore;
 use crate::platform::browser;
 use crate::ui::screens::{
-    self, Screen, journal::JournalMessage, settings::SettingsMessage,
-    workspace_detail::WorkspaceDetailMessage, workspaces::WorkspaceMessage,
+    self, Screen, journal::JournalMessage, settings::SettingsMessage, workspaces::WorkspaceMessage,
 };
 use crate::workspaces::errors::WorkspaceOpError;
 use crate::workspaces::manager::WorkspaceManager;
@@ -134,8 +133,6 @@ pub struct LauncherState {
     pub screen: Screen,
     /// État écran Workspaces.
     pub workspaces_screen: screens::workspaces::State,
-    /// État fiche détaillée.
-    pub workspace_detail: screens::workspace_detail::State,
     /// État écran Journal.
     pub journal: screens::journal::State,
     /// État écran Réglages.
@@ -170,7 +167,6 @@ impl Default for LauncherState {
             status: "Initialisation…".to_string(),
             screen: Screen::Workspaces,
             workspaces_screen: screens::workspaces::State::default(),
-            workspace_detail: screens::workspace_detail::State::default(),
             journal: screens::journal::State::default(),
             settings: screens::settings::State::default(),
             notice: None,
@@ -317,8 +313,6 @@ pub enum Message {
     Navigate(Screen),
     /// Message écran Workspaces.
     Workspaces(WorkspaceMessage),
-    /// Message fiche détaillée.
-    WorkspaceDetail(WorkspaceDetailMessage),
     /// Message écran Journal.
     Journal(JournalMessage),
     /// Message écran Réglages.
@@ -422,35 +416,6 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
         // --- Écran Workspaces ----------------------------------------------
         Message::Workspaces(msg) => return update_workspaces(state, msg),
 
-        // --- Fiche détaillée ------------------------------------------------
-        Message::WorkspaceDetail(msg) => match msg {
-            WorkspaceDetailMessage::Back => state.screen = Screen::Workspaces,
-            WorkspaceDetailMessage::SelectTab(_) => {
-                screens::workspace_detail::update(&mut state.workspace_detail, &msg)
-            }
-            WorkspaceDetailMessage::Action(action) => return detail_action(state, action),
-            WorkspaceDetailMessage::Rename => {
-                let id = state.workspace_detail.workspace_id.clone();
-                if let Some(id) = id {
-                    let name = state
-                        .workspaces
-                        .iter()
-                        .find(|ws| ws.id == id)
-                        .map(|ws| ws.name.clone())
-                        .unwrap_or_default();
-                    state.workspaces_screen.renaming = Some(id.clone());
-                    state.workspaces_screen.edit_name = name;
-                    state.workspaces_screen.create_open = true;
-                }
-            }
-            WorkspaceDetailMessage::Delete => {
-                let id = state.workspace_detail.workspace_id.clone();
-                if let Some(id) = id {
-                    state.workspaces_screen.pending_delete = Some(id.clone());
-                }
-            }
-        },
-
         // --- Écran Journal -------------------------------------------------
         Message::Journal(msg) => match &msg {
             JournalMessage::QueryChanged(q) => {
@@ -493,20 +458,18 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
         },
         Message::MousePressed => {
             // Double-clic dans l'espace vide de l'écran Workspaces : création directe
-            // avec le sample name « Nouveau workspace ».
+            // avec le sample name « Nouveau workspace » (ou « Nouveau workspace 2 »,
+            // etc. si le nom est déjà pris). Un clic sur une carte réinitialise
+            // `last_click`, donc seul un double-clic sur le fond vide déclenche.
             if state.screen == Screen::Workspaces {
                 let now = Instant::now();
                 if let Some(last) = state.last_click
                     && now.duration_since(last) <= Duration::from_millis(300)
                 {
                     state.last_click = None;
-                    // Ouvre la modale de création (le clic sur « Créer » dans
-                    // la modale déclenche CreateSubmit → submit_create).
-                    screens::workspaces::update(
-                        &mut state.workspaces_screen,
-                        &WorkspaceMessage::CreateOpen,
-                    );
-                    return iced::Task::none();
+                    let name = sample_workspace_name(&state.workspaces);
+                    state.workspaces_screen.edit_name = name.clone();
+                    return submit_create(state);
                 }
                 state.last_click = Some(now);
             }
@@ -652,34 +615,24 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
     iced::Task::none()
 }
 
+/// Calcule un sample name disponible pour un nouveau workspace.
+///
+/// Commence par « Nouveau workspace », puis « Nouveau workspace 2 », etc.
+/// tant que le nom est déjà utilisé par un workspace existant. Pur et sans
+/// effet de bord.
+fn sample_workspace_name(workspaces: &[Workspace]) -> String {
+    let base = "Nouveau workspace";
+    let mut candidate = base.to_string();
+    let mut counter = 2;
+    while workspaces.iter().any(|ws| ws.name == candidate) {
+        candidate = format!("{base} {counter}");
+        counter += 1;
+    }
+    candidate
+}
+
 fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::Task<Message> {
     match msg.clone() {
-        WorkspaceMessage::CreateOpen => {
-            // La modale s'affiche via `overlay` ; rien à faire ici.
-            screens::workspaces::update(&mut state.workspaces_screen, &msg);
-        }
-        WorkspaceMessage::CreateNameChanged(_) => {
-            screens::workspaces::update(&mut state.workspaces_screen, &msg);
-        }
-        WorkspaceMessage::CreateSubmit => {
-            let name = state.workspaces_screen.edit_name.trim().to_string();
-            if name.is_empty() {
-                state.notify("Le nom du workspace est requis".to_string(), true);
-                return iced::Task::none();
-            }
-            // Si un renommage est en cours (fiche détail), on renomme ;
-            // sinon on crée un nouveau workspace.
-            if let Some(id) = state.workspaces_screen.renaming.take() {
-                state.workspaces_screen.create_open = false;
-                state.workspaces_screen.edit_name = name.clone();
-                return rename_workspace(state, id, name);
-            }
-            state.workspaces_screen.edit_name = name;
-            return submit_create(state);
-        }
-        WorkspaceMessage::CreateCancel => {
-            screens::workspaces::update(&mut state.workspaces_screen, &msg);
-        }
         WorkspaceMessage::Rename(id) => {
             state.last_click = None; // clic sur le nom, pas sur le vide
             // Pré-remplit l'éditeur avec le nom courant avant l'édition inline.
@@ -719,10 +672,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                 return open_workspace(state, id);
             }
             return iced::Task::none();
-        }
-        WorkspaceMessage::ShowDetails(id) => {
-            state.last_click = None;
-            return open_detail(state, id);
         }
         WorkspaceMessage::ConfigureGitHubAccess => {
             state.last_click = None;
@@ -904,139 +853,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
     iced::Task::none()
 }
 
-/// Ouvre la fiche détaillée d'un workspace et pré-remplit les statuts bon
-/// marché (config + git local). Les statuts CI/DB/serveur distants restent
-/// vides jusqu'à une actualisation : ils peuvent déclencher Docker ou le réseau.
-fn open_detail(state: &mut LauncherState, id: String) -> iced::Task<Message> {
-    let Some(ws) = state.workspaces.iter().find(|w| w.id == id).cloned() else {
-        return iced::Task::none();
-    };
-
-    let git = if crate::git::manager::git_is_repo(&ws.workflows_dir) {
-        let parsed = crate::git::manager::git_status(&ws.workflows_dir);
-        crate::workspaces::status_data::GitStatus {
-            remote_url: crate::git::manager::git_remote_url(&ws.workflows_dir, None)
-                .or_else(|| ws.git.remote_url.clone()),
-            branch: parsed.branch,
-            dirty: Some(parsed.dirty),
-            ahead: Some(parsed.ahead),
-            behind: Some(parsed.behind),
-            last_commit: None,
-        }
-    } else {
-        crate::workspaces::status_data::GitStatus {
-            remote_url: ws.git.remote_url.clone(),
-            ..Default::default()
-        }
-    };
-
-    let ci = crate::workspaces::status_data::CiStatus {
-        enabled: Some(ws.git.ci_enabled),
-        ..Default::default()
-    };
-    let db = crate::workspaces::status_data::DbStatus {
-        mode: Some(
-            match ws.db.mode {
-                crate::core::models::DbMode::MANAGED => "managed",
-                crate::core::models::DbMode::NONE => "none",
-            }
-            .to_string(),
-        ),
-        ..Default::default()
-    };
-    let server = crate::workspaces::status_data::ServerStatus {
-        url: if ws.server.enabled {
-            Some(crate::remote::deploy::server_remote_url(
-                &ws.server,
-                Some(&ws.id),
-            ))
-        } else {
-            None
-        },
-        ..Default::default()
-    };
-
-    state.workspace_detail = screens::workspace_detail::State {
-        workspace_id: Some(ws.id.clone()),
-        workspace_name: ws.name.clone(),
-        status: ws.state,
-        tab: state.workspace_detail.tab,
-        git,
-        ci,
-        db,
-        server,
-    };
-    state.screen = Screen::WorkspaceDetail;
-    iced::Task::none()
-}
-
-/// Exécute une action de la fiche détaillée via le manager (tâche bloquante).
-fn detail_action(state: &mut LauncherState, action: WorkspaceAction) -> iced::Task<Message> {
-    let Some(id) = state.workspace_detail.workspace_id.clone() else {
-        return iced::Task::none();
-    };
-    state.workspaces_screen.busy.insert(id.clone());
-    match action {
-        WorkspaceAction::SyncGit | WorkspaceAction::PushGit => {
-            workspace_op(state, id, "Synchronisation", |manager, id| {
-                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-                manager.sync_git(&ws, true).map_err(WorkspaceOpError::Other)
-            })
-        }
-        WorkspaceAction::PullGit => workspace_op(state, id, "Import", |manager, id| {
-            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-            manager._import_workflows(&ws);
-            Ok(())
-        }),
-        WorkspaceAction::EnableCi => workspace_op(state, id, "Activation CI", |manager, id| {
-            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-            manager
-                .enable_ci(&ws)
-                .map(|_| ())
-                .map_err(WorkspaceOpError::Other)
-        }),
-        WorkspaceAction::DisableCi => {
-            workspace_op(state, id, "Désactivation CI", |manager, id| {
-                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-                manager
-                    .disable_ci(&ws)
-                    .map(|_| ())
-                    .map_err(WorkspaceOpError::Other)
-            })
-        }
-        WorkspaceAction::ApplyMigrations => workspace_op(state, id, "Migrations", |manager, id| {
-            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-            manager
-                .run_migration(&ws)
-                .map(|_| ())
-                .map_err(WorkspaceOpError::Other)
-        }),
-        WorkspaceAction::InstallServer => {
-            workspace_op(state, id, "Installation serveur", |manager, id| {
-                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-                manager
-                    .install_server(&ws, &ws.server.clone())
-                    .map(|_| ())
-                    .map_err(WorkspaceOpError::Other)
-            })
-        }
-        WorkspaceAction::Publish => workspace_op(state, id, "Publication", |manager, id| {
-            let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-            manager.publish(&ws).map_err(WorkspaceOpError::Other)
-        }),
-        WorkspaceAction::DisableServer => {
-            workspace_op(state, id, "Désactivation serveur", |manager, id| {
-                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-                manager
-                    .disable_server(&ws)
-                    .map(|_| ())
-                    .map_err(WorkspaceOpError::Other)
-            })
-        }
-        _ => iced::Task::none(),
-    }
-}
-
 fn open_workspace(state: &LauncherState, id: String) -> iced::Task<Message> {
     workspace_op(state, id, "Ouverture", |manager, id| {
         manager
@@ -1064,6 +880,9 @@ pub fn subscription(state: &LauncherState) -> iced::Subscription<Message> {
         iced::event::listen_with(|event, _status, _cache| match event {
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
                 Some(Message::KeyPressed(key))
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
+                Some(Message::MousePressed)
             }
             _ => None,
         }),
@@ -1153,12 +972,7 @@ mod tests {
 
     #[test]
     fn test_view_builds_for_every_screen() {
-        for screen in [
-            Screen::Workspaces,
-            Screen::WorkspaceDetail,
-            Screen::Journal,
-            Screen::Settings,
-        ] {
+        for screen in [Screen::Workspaces, Screen::Journal, Screen::Settings] {
             let state = LauncherState {
                 screen,
                 ..Default::default()
@@ -1329,5 +1143,123 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let result = unique_dir(tmp.path(), "workspace");
         assert_eq!(result, tmp.path().join("workspace-2"));
+    }
+
+    // --- Double-clic sur l'espace vide : création directe -------------------
+
+    #[test]
+    fn test_mouse_pressed_single_click_records_time() {
+        let mut state = LauncherState::default();
+        state.screen = Screen::Workspaces;
+        let _ = update(&mut state, Message::MousePressed);
+        assert!(state.last_click.is_some());
+        assert_eq!(state.workspaces_screen.edit_name, "");
+    }
+
+    #[test]
+    fn test_mouse_pressed_double_click_creates_workspace() {
+        let mut state = LauncherState::default();
+        state.screen = Screen::Workspaces;
+        // Simuler un premier clic récent (< 300 ms)
+        state.last_click = Some(Instant::now());
+        let _ = update(&mut state, Message::MousePressed);
+        // Création directe : sample name rempli, last_click effacé, pas de modale
+        assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace");
+        assert!(state.last_click.is_none());
+    }
+
+    #[test]
+    fn test_mouse_pressed_double_click_dedup_name() {
+        let mut state = LauncherState::default();
+        state.screen = Screen::Workspaces;
+        state.workspaces.push(Workspace {
+            name: "Nouveau workspace".to_string(),
+            ..Default::default()
+        });
+        state.last_click = Some(Instant::now());
+        let _ = update(&mut state, Message::MousePressed);
+        assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace 2");
+        assert!(state.last_click.is_none());
+    }
+
+    #[test]
+    fn test_mouse_pressed_ignored_on_other_screen() {
+        let mut state = LauncherState::default();
+        state.screen = Screen::Settings;
+        state.last_click = Some(Instant::now());
+        let _ = update(&mut state, Message::MousePressed);
+        assert_eq!(state.workspaces_screen.edit_name, "");
+        assert!(state.last_click.is_some());
+    }
+
+    #[test]
+    fn test_mouse_pressed_card_click_clears_last_click() {
+        let mut state = LauncherState::default();
+        state.screen = Screen::Workspaces;
+        state.last_click = Some(Instant::now());
+        // Un clic sur une carte (Rename) réinitialise last_click :
+        // aucun double-clic fantôme ne peut suivre.
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::Rename("ws-1".to_string())),
+        );
+        assert!(state.last_click.is_none());
+    }
+
+    #[test]
+    fn test_sample_workspace_name_dedup() {
+        let empty: Vec<Workspace> = vec![];
+        assert_eq!(sample_workspace_name(&empty), "Nouveau workspace");
+
+        let one = vec![Workspace {
+            name: "Nouveau workspace".to_string(),
+            ..Default::default()
+        }];
+        assert_eq!(sample_workspace_name(&one), "Nouveau workspace 2");
+
+        let two = vec![
+            Workspace {
+                name: "Nouveau workspace".to_string(),
+                ..Default::default()
+            },
+            Workspace {
+                name: "Nouveau workspace 2".to_string(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(sample_workspace_name(&two), "Nouveau workspace 3");
+    }
+
+    #[test]
+    fn test_rename_on_name_prepares_inline_editing() {
+        // Cliquer sur le nom d'une workspace prépare l'édition inline (renommage)
+        // sans ouvrir de page de détail.
+        let mut state = LauncherState::default();
+        state.screen = Screen::Workspaces;
+        state.workspaces.push(Workspace {
+            id: "ws-1".to_string(),
+            name: "Mon workspace".to_string(),
+            ..Default::default()
+        });
+
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::Rename("ws-1".to_string())),
+        );
+
+        // Le renommage inline est activé pour ce workspace
+        assert_eq!(state.workspaces_screen.renaming.as_deref(), Some("ws-1"));
+        // Le nom courant est pré-rempli dans l'éditeur
+        assert_eq!(state.workspaces_screen.edit_name, "Mon workspace");
+        // Aucun écran de détail n'est ouvert
+        assert_eq!(state.screen, Screen::Workspaces);
+
+        // Annuler l'édition revient à l'état normal
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::CancelRename),
+        );
+        assert_eq!(state.workspaces_screen.renaming, None);
+        assert_eq!(state.workspaces_screen.edit_name, "");
     }
 }
