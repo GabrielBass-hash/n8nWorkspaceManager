@@ -651,6 +651,10 @@ mod tests {
 
     #[test]
     fn test_git_init_workspace_idempotent() {
+        // Sérialise avec les autres tests qui modifient PATH (fallback gh /
+        // git credential), car ce test résout aussi un token git via
+        // resolve_git_token() et doit voir le vrai `git`/`gh` du système.
+        let _lock = _TEST_ENV_LOCK.lock().unwrap();
         let tmpdir = tempfile::tempdir().unwrap();
         let (store, _) = make_store(tmpdir.path());
         let docker = DockerManager::new("docker");
