@@ -135,14 +135,16 @@ jobs:
 
       - name: Copy binary to dist
         working-directory: ${{ env.WORKSPACE_DIR }}
+        shell: bash
         run: |
           mkdir -p dist
-          $ext = ""
-          if ("${{ runner.os }}" -eq "Windows") { $ext = ".exe" }
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
           cp "target/release/n8n-launcher${ext}" dist/
 
       - name: Smoke test --self-test
         working-directory: ${{ env.WORKSPACE_DIR }}
+        shell: bash
         run: |
           # Le self-test ouvre une fenêtre iced : sur Linux (headless sur CI),
           # il faut un affichage virtuel (Xvfb) sinon `display_available()` est
@@ -154,8 +156,8 @@ jobs:
             export DISPLAY=:99
             sleep 1
           fi
-          $ext = ""
-          if ("${{ runner.os }}" -eq "Windows") { $ext = ".exe" }
+          ext=""
+          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
           dist/n8n-launcher${ext} --self-test
 
       - name: Upload binary artifact
