@@ -2238,3 +2238,117 @@ mod assert_send_tests {
         assert_send::<WorkspaceManager>();
     }
 }
+
+/// Nouveaux tests unitaires — logique de synchronisation git pilotée par le
+/// manager. Ils utilisent des dépôts bare locaux (`file://`) pour ne pas
+/// dépendre du réseau ni de Docker.
+#[cfg(test)]
+mod git_sync_tests {
+    use super::*;
+    use crate::git::manager::{git_add, git_add_remote, git_commit, git_init, git_remote_url};
+    use std::fs;
+    use tempfile::tempdir;
+
+    /// Crée un dépôt bare local.
+    fn make_bare_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
+        let path = tmpdir.path().join("bare.git");
+        fs::create_dir_all(&path).unwrap();
+        std::process::Command::new("git")
+            .args(["init", "--bare", "--quiet"])
+            .current_dir(&path)
+            .status()
+            .unwrap();
+        path
+    }
+
+    /// Crée un store + un manager sur un répertoire temporaire.
+    fn make_manager(tmpdir: &tempfile::TempDir) -> WorkspaceManager {
+        let store = ConfigStore::new(tmpdir.path().join("launcher.db"));
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+        let docker = DockerManager::new("docker");
+        WorkspaceManager::new(&store, &docker)
+    }
+
+    fn ws_with_dir(wdir: std::path::PathBuf) -> Workspace {
+        Workspace::new(
+            "ws-git".to_string(),
+            "ws-git".to_string(),
+            wdir,
+            5678,
+            DbConfig::new(DbMode::NONE),
+        )
+    }
+
+    // M1 : git désactivé → pas de commit, pas d'erreur.
+    #[test]
+    fn test_commit_and_push_disabled_returns_false() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        let mut ws = ws_with_dir(wdir);
+        ws.git.enabled = false;
+        assert_eq!(manager._commit_and_push(&ws, "msg", false), Ok(false));
+        assert_eq!(manager._commit_and_push(&ws, "msg", true), Ok(false));
+    }
+
+    // M2 : git activé + remote local → commit + push, remote stocké propre.
+    #[test]
+    fn test_commit_and_push_with_local_remote() {
+        let tmpdir = tempdir().unwrap();
+        let bare = make_bare_repo(&tmpdir);
+        let manager = make_manager(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        git_init(&wdir, None, Some("dev"));
+        fs::write(wdir.join("f.txt"), "v1").unwrap();
+        git_add(&wdir, &[]);
+        git_commit(&wdir, "init");
+        git_add_remote(&wdir, "origin", &format!("{}", bare.display()));
+
+        let mut ws = ws_with_dir(wdir.clone());
+        ws.git.enabled = true;
+
+        // Rien à committer → Ok(false).
+        assert_eq!(manager._commit_and_push(&ws, "no-op", true), Ok(false));
+
+        // On modifie → commit + push → Ok(true).
+        fs::write(wdir.join("f.txt"), "v2").unwrap();
+        assert_eq!(manager._commit_and_push(&ws, "update", true), Ok(true));
+        // Le remote stocké ne contient pas de token.
+        assert_eq!(
+            git_remote_url(&wdir, None),
+            Some(format!("{}", bare.display()))
+        );
+    }
+
+    // M3 : git_init_workspace sans remote → dépôt initialisé, activé, pas de remote.
+    #[test]
+    fn test_git_init_workspace_without_remote() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        let ws = ws_with_dir(wdir.clone());
+        assert!(manager.git_init_workspace(&ws, None).is_ok());
+        assert!(crate::git::manager::git_is_repo(&wdir));
+        assert_eq!(git_remote_url(&wdir, None), None);
+    }
+
+    // M4 : git_init_workspace avec remote (pas de token) → remote configuré, seed ignoré.
+    #[test]
+    fn test_git_init_workspace_with_remote_no_token() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let bare = make_bare_repo(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        let ws = ws_with_dir(wdir.clone());
+        let url = format!("{}", bare.display());
+        assert!(manager.git_init_workspace(&ws, Some(&url)).is_ok());
+        assert_eq!(git_remote_url(&wdir, None), Some(url));
+    }
+}
