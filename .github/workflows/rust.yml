@@ -137,7 +137,9 @@ jobs:
         working-directory: ${{ env.WORKSPACE_DIR }}
         run: |
           mkdir -p dist
-          cp target/release/n8n-launcher dist/
+          $ext = ""
+          if ("${{ runner.os }}" -eq "Windows") { $ext = ".exe" }
+          cp "target/release/n8n-launcher${ext}" dist/
 
       - name: Smoke test --self-test
         working-directory: ${{ env.WORKSPACE_DIR }}
@@ -152,10 +154,12 @@ jobs:
             export DISPLAY=:99
             sleep 1
           fi
-          dist/n8n-launcher --self-test
+          $ext = ""
+          if ("${{ runner.os }}" -eq "Windows") { $ext = ".exe" }
+          dist/n8n-launcher${ext} --self-test
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: n8n-launcher-${{ matrix.os }}
-          path: ${{ env.WORKSPACE_DIR }}/dist/n8n-launcher
+          path: ${{ env.WORKSPACE_DIR }}/dist/n8n-launcher${{ matrix.os == 'Windows' ? '.exe' : '' }}
