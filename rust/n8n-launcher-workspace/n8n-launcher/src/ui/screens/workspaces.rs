@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::{Space, button, column, container, row, stack, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Element, Length};
 
 use crate::app::Message;
@@ -296,19 +296,7 @@ pub fn view<'a>(
 
     let _ = pending_delete; // modale de suppression gérée par `overlay`, hors scrollable
 
-    // Bouton invisible de fond : capte les clics sur le vide de l'écran pour la
-    // détection de double-clic (création directe). Il est placé derrière le
-    // contenu (premier enfant du stack), donc les clics sur une carte ou un
-    // bouton remontent au widget concerné et n'atteignent pas le fond.
-    stack![
-        button(text(""))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .on_press(Message::MousePressed)
-            .style(theme::button_invisible),
-        container(page).width(Length::Fill).height(Length::Fill),
-    ]
-    .into()
+    container(page).width(Length::Fill).into()
 }
 
 /// Modale à empiler hors scrollable (sur un `stack`), si présente.

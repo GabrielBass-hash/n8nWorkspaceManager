@@ -61,6 +61,11 @@
         "SQLITE_DB_PATH": "./launcher.db"
       },
       "disabled": true
+    },
+    "iced-examples": {
+      "type": "local",
+      "command": ["rust-iced-examples-mcp"],
+      "disabled": false
     }
   }
 }
