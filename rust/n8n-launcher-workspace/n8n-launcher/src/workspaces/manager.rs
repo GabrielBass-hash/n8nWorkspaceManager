@@ -540,6 +540,115 @@ mod tests {
         assert_eq!(manager.resolve_git_token().as_deref(), Some("token-config"));
     }
 
+    // Verrou commun (défini dans `crate::lib`) sérialisant les tests qui
+    // modifient la variable d'env PATH (les tests de fallback `gh` / `git
+    // credential`), car `set_var` agit sur l'environnement du processus et les
+    // tests Rust tournent en parallèle. Chaque test le prend manuellement et
+    // le retient jusqu'à la fin de la fonction.
+    use crate::TEST_ENV_LOCK as _TEST_ENV_LOCK;
+
+    #[cfg(unix)]
+    fn make_executable(path: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).unwrap();
+    }
+
+    #[cfg(not(unix))]
+    fn make_executable(_path: &std::path::Path) {}
+
+    #[test]
+    #[cfg(unix)]
+    fn test_resolve_git_token_falls_back_to_gh() {
+        // Sérialise avec les autres tests qui modifient PATH.
+        let _lock = _TEST_ENV_LOCK.lock().unwrap();
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+
+        // Aucun token configuré → la résolution doit utiliser le fallback.
+        assert!(manager.github_token().is_none());
+
+        let bindir = tmpdir.path().join("bin");
+        std::fs::create_dir_all(&bindir).unwrap();
+        let gh = bindir.join("gh");
+        std::fs::write(&gh, "#!/bin/sh\necho 'tok-from-gh'\n").unwrap();
+        make_executable(&gh);
+
+        let prev = std::env::var("PATH").unwrap_or_default();
+        let path_str = bindir.to_string_lossy().into_owned();
+        unsafe { std::env::set_var("PATH", &path_str) };
+        let token = manager.resolve_git_token();
+        unsafe { std::env::set_var("PATH", &prev) };
+
+        assert_eq!(token.as_deref(), Some("tok-from-gh"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_resolve_git_token_falls_back_to_git_credential() {
+        // Sérialise avec les autres tests qui modifient PATH.
+        let _lock = _TEST_ENV_LOCK.lock().unwrap();
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+
+        assert!(manager.github_token().is_none());
+
+        let bindir = tmpdir.path().join("bin");
+        std::fs::create_dir_all(&bindir).unwrap();
+
+        // Pas de faux `gh` : la source 2 est absente.
+        let git = bindir.join("git");
+        std::fs::write(
+            &git,
+            "#!/bin/sh\ncat > /dev/null\necho 'password=tok-from-git-credential'\n",
+        )
+        .unwrap();
+        make_executable(&git);
+
+        let prev = std::env::var("PATH").unwrap_or_default();
+        let path_str = bindir.to_string_lossy().into_owned();
+        unsafe { std::env::set_var("PATH", &path_str) };
+        let token = manager.resolve_git_token();
+        unsafe { std::env::set_var("PATH", &prev) };
+
+        assert_eq!(token.as_deref(), Some("tok-from-git-credential"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_resolve_git_token_configured_priority_over_gh() {
+        // Sérialise avec les autres tests qui modifient PATH.
+        let _lock = _TEST_ENV_LOCK.lock().unwrap();
+        let tmpdir = tempfile::tempdir().unwrap();
+        let (store, _) = make_store(tmpdir.path());
+        let docker = DockerManager::new("docker");
+        let manager = WorkspaceManager::new(&store, &docker);
+
+        manager
+            .set_github_token(Some("token-config".to_string()))
+            .unwrap();
+
+        let bindir = tmpdir.path().join("bin");
+        std::fs::create_dir_all(&bindir).unwrap();
+        let gh = bindir.join("gh");
+        std::fs::write(&gh, "#!/bin/sh\necho 'tok-from-gh'\n").unwrap();
+        make_executable(&gh);
+
+        let prev = std::env::var("PATH").unwrap_or_default();
+        let path_str = bindir.to_string_lossy().into_owned();
+        unsafe { std::env::set_var("PATH", &path_str) };
+        let token = manager.resolve_git_token();
+        unsafe { std::env::set_var("PATH", &prev) };
+
+        // Le token configuré l'emporte sur `gh`.
+        assert_eq!(token.as_deref(), Some("token-config"));
+    }
+
     #[test]
     fn test_git_init_workspace_idempotent() {
         let tmpdir = tempfile::tempdir().unwrap();

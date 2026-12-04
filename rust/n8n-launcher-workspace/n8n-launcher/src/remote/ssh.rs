@@ -347,13 +347,16 @@ mod tests {
         });
     }
 
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Verrou commun (défini dans `crate::lib`) sérialisant les tests qui
+    // modifient la variable d'env `PATH`. Utilisé au lieu d'un `ENV_LOCK`
+    // local pour éviter les courses entre tests parallèles sur `PATH`.
+    use crate::TEST_ENV_LOCK as _TEST_ENV_LOCK;
 
     fn with_fake_ssh<F>(f: F)
     where
         F: FnOnce(&std::path::Path),
     {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = _TEST_ENV_LOCK.lock().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -398,7 +401,7 @@ mod tests {
     where
         F: FnOnce(&std::path::Path),
     {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = _TEST_ENV_LOCK.lock().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
