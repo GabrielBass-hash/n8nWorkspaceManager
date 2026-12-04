@@ -800,27 +800,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
         WorkspaceMessage::ConfirmGitReset(id) => {
             state.workspaces_screen.busy.insert(id.clone());
             return workspace_op(state, id, "Réinitialisation Git", move |manager, id| {
-                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
-                // Supprimer le dossier .git
-                let git_dir = ws.workflows_dir.join(".git");
-                if git_dir.exists() {
-                    std::fs::remove_dir_all(&git_dir)
-                        .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
-                }
-                // Mettre à jour la config (git.enabled = false, remote_url = None)
-                manager
-                    .store()
-                    .mutate(|config: &mut crate::core::models::AppConfig| {
-                        if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == id) {
-                            w.git.enabled = false;
-                            w.git.remote_url = None;
-                            w.git.branch = "dev".to_string();
-                            w.git.ci_enabled = false;
-                            w.git.ci_credentials = vec![];
-                        }
-                    })
-                    .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
-                Ok(())
+                manager.reset_git(id).map_err(WorkspaceOpError::Other)
             });
         }
         WorkspaceMessage::Action(action, id) => {

@@ -1198,8 +1198,33 @@ impl WorkspaceManager {
     }
 
     pub fn delete(&self, workspace_id: &str) -> Result<(), String> {
+        // Récupère l'état avant mutation : la cohérence launcher ↔ dépôt distant
+        // dépend de la config git du workspace.
+        let ws = self.find(workspace_id).ok();
         // stop first (best effort)
         let _ = self.stop(workspace_id);
+
+        if let Some(ws) = &ws
+            && ws.git.enabled
+            && ws.git.remote_url.is_some()
+        {
+            // Dernier push : si la suppression distante échoue, le remote garde
+            // au moins le travail le plus récent.
+            let _ = self.sync_git(ws, true);
+            // Règle : pas de dépôt git dans le launcher ⇒ pas de dépôt distant.
+            if let Some(url) = ws.git.remote_url.as_deref()
+                && let Some(token) = self.resolve_git_token()
+            {
+                let _ = crate::github::auth::gh_delete_repo(url, &token);
+            }
+        }
+
+        // Supprime la couche de versionnement locale ; les fichiers de travail
+        // (exports, base managée) restent sur disque.
+        if let Some(ws) = &ws {
+            let _ = crate::git::manager::remove_local_git_dir(&ws.workflows_dir);
+        }
+
         self.store
             .mutate(|config: &mut AppConfig| {
                 config.workspaces.retain(|w| w.id != workspace_id);
@@ -1207,6 +1232,56 @@ impl WorkspaceManager {
             .map_err(|e| e.to_string())?;
         // remove compose file? leave
         self.notify_workspaces_changed();
+        Ok(())
+    }
+
+    /// Réinitialise l'état git d'un workspace.
+    ///
+    /// Applique la même règle que [`delete`](Self::delete) : pas de dépôt git
+    /// dans le launcher ⇒ pas de dépôt distant. Le dépôt distant est supprimé
+    /// via `gh` ; en cas d'échec (token absent, `gh` en erreur), la
+    /// réinitialisation est refusée et le `.git` local est **conservé** pour ne
+    /// pas laisser un dépôt distant orphelin. Les fichiers de travail sont
+    /// toujours conservés.
+    pub fn reset_git(&self, workspace_id: &str) -> Result<(), String> {
+        let token = self.resolve_git_token();
+        self.reset_git_with_token(workspace_id, token.as_deref())
+    }
+
+    /// Variante injectable de [`reset_git`](Self::reset_git) pour les tests.
+    pub(crate) fn reset_git_with_token(
+        &self,
+        workspace_id: &str,
+        token: Option<&str>,
+    ) -> Result<(), String> {
+        let ws = self.find(workspace_id)?;
+
+        if let Some(url) = ws.git.remote_url.as_deref() {
+            // Sans jeton, impossible de supprimer le distant : on refuse pour
+            // préserver la cohérence plutôt que de supprimer le local seul.
+            let token = token
+                .ok_or_else(|| "Token GitHub requis pour supprimer le dépôt distant".to_string())?;
+            crate::github::auth::gh_delete_repo(url, token)
+                .map_err(|e| format!("Suppression du dépôt distant impossible : {e}"))?;
+        }
+
+        crate::git::manager::remove_local_git_dir(&ws.workflows_dir)?;
+
+        let id = workspace_id.to_string();
+        self.store
+            .mutate(|config: &mut AppConfig| {
+                if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == id) {
+                    w.git.enabled = false;
+                    w.git.remote_url = None;
+                    w.git.branch = "dev".to_string();
+                    w.git.ci_enabled = false;
+                    w.git.ci_credentials = vec![];
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        if let Ok(w) = self.find(workspace_id) {
+            self.notify_workspace_changed(&w);
+        }
         Ok(())
     }
 
@@ -2463,5 +2538,151 @@ mod git_sync_tests {
         let url = format!("{}", bare.display());
         assert!(manager.git_init_workspace(&ws, Some(&url)).is_ok());
         assert_eq!(git_remote_url(&wdir, None), Some(url));
+    }
+
+    /// Ajoute un workspace en config sans passer par Docker.
+    fn seed_workspace(
+        manager: &WorkspaceManager,
+        id: &str,
+        wdir: std::path::PathBuf,
+        git_enabled: bool,
+        remote_url: Option<String>,
+    ) {
+        let mut ws = Workspace::new(
+            id.to_string(),
+            id.to_string(),
+            wdir,
+            5678,
+            DbConfig::new(DbMode::NONE),
+        );
+        ws.git.enabled = git_enabled;
+        ws.git.remote_url = remote_url;
+        manager
+            .store()
+            .mutate(|config: &mut AppConfig| {
+                config.workspaces.push(ws);
+            })
+            .unwrap();
+    }
+
+    // Suppression sans git : seule l'entrée de config disparaît, le dossier reste.
+    #[test]
+    fn test_delete_workspace_without_git_removes_config_entry() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        seed_workspace(&manager, "ws-del", wdir.clone(), false, None);
+        manager.delete("ws-del").unwrap();
+        assert!(manager.find("ws-del").is_err());
+        assert!(wdir.exists());
+    }
+
+    // Suppression avec git : `.git` retiré, fichiers de travail conservés.
+    #[test]
+    fn test_delete_workspace_removes_local_git_keeps_worktree() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        git_init(&wdir, None, Some("dev"));
+        fs::write(wdir.join("export.json"), "{}").unwrap();
+        git_add(&wdir, &[]);
+        git_commit(&wdir, "init");
+        seed_workspace(&manager, "ws-del", wdir.clone(), true, None);
+        manager.delete("ws-del").unwrap();
+        assert!(manager.find("ws-del").is_err());
+        assert!(!wdir.join(".git").exists());
+        assert!(wdir.join("export.json").exists());
+    }
+
+    // Remote non-GitHub (dépôt bare local) : `gh` n'est jamais sollicité et la
+    // suppression aboutit quand même.
+    #[test]
+    fn test_delete_workspace_with_local_remote_does_not_panic() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let bare = make_bare_repo(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        git_init(&wdir, None, Some("dev"));
+        fs::write(wdir.join("export.json"), "{}").unwrap();
+        git_add(&wdir, &[]);
+        git_commit(&wdir, "init");
+        let url = format!("{}", bare.display());
+        git_add_remote(&wdir, "origin", &url);
+        seed_workspace(&manager, "ws-del", wdir.clone(), true, Some(url));
+        manager.delete("ws-del").unwrap();
+        assert!(manager.find("ws-del").is_err());
+        assert!(!wdir.join(".git").exists());
+    }
+
+    // Réinitialisation git : `.git` retiré, config git désactivée, fichiers conservés.
+    #[test]
+    fn test_reset_git_removes_local_git_and_disables_config() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        git_init(&wdir, None, Some("dev"));
+        fs::write(wdir.join("export.json"), "{}").unwrap();
+        git_add(&wdir, &[]);
+        git_commit(&wdir, "init");
+        seed_workspace(&manager, "ws-reset", wdir.clone(), true, None);
+        manager.reset_git("ws-reset").unwrap();
+        let ws = manager.find("ws-reset").unwrap();
+        assert!(!ws.git.enabled);
+        assert!(ws.git.remote_url.is_none());
+        assert_eq!(ws.git.branch, "dev");
+        assert!(!wdir.join(".git").exists());
+        assert!(wdir.join("export.json").exists());
+    }
+
+    #[test]
+    fn test_reset_git_unknown_workspace_errors() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        assert!(manager.reset_git("nope").is_err());
+    }
+
+    // Remote présent mais aucun jeton : la réinitialisation est refusée et le
+    // `.git` local est conservé (pas de distant orphelin).
+    #[test]
+    fn test_reset_git_without_token_keeps_local_git() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        git_init(&wdir, None, Some("dev"));
+        git_add_remote(&wdir, "origin", "https://github.com/owner/repo.git");
+        seed_workspace(
+            &manager,
+            "ws-reset",
+            wdir.clone(),
+            true,
+            Some("https://github.com/owner/repo.git".to_string()),
+        );
+        let result = manager.reset_git_with_token("ws-reset", None);
+        assert!(result.is_err());
+        assert!(wdir.join(".git").exists());
+        assert!(manager.find("ws-reset").unwrap().git.enabled);
+    }
+
+    // Remote non-GitHub : la suppression distante échoue, donc on conserve le
+    // `.git` local plutôt que de casser la cohérence.
+    #[test]
+    fn test_reset_git_with_non_github_remote_keeps_local_git() {
+        let tmpdir = tempdir().unwrap();
+        let manager = make_manager(&tmpdir);
+        let bare = make_bare_repo(&tmpdir);
+        let wdir = tmpdir.path().join("ws");
+        fs::create_dir_all(&wdir).unwrap();
+        git_init(&wdir, None, Some("dev"));
+        let url = format!("{}", bare.display());
+        git_add_remote(&wdir, "origin", &url);
+        seed_workspace(&manager, "ws-reset", wdir.clone(), true, Some(url));
+        let result = manager.reset_git_with_token("ws-reset", Some("dummy"));
+        assert!(result.is_err());
+        assert!(wdir.join(".git").exists());
     }
 }

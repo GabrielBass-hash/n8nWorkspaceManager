@@ -531,10 +531,18 @@ fn delete_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
 
 /// Confirmation inline de réinitialisation Git d'un workspace (dans la carte, pas de modale).
 fn reset_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
+    // Un remote configuré sera supprimé avec le dépôt local : la règle est
+    // « pas de dépôt git dans le launcher ⇒ pas de dépôt git distant ».
+    let message = if ws.git.remote_url.is_some() {
+        format!(
+            "Réinitialiser Git et supprimer le dépôt distant pour « {} » ?",
+            ws.name
+        )
+    } else {
+        format!("Réinitialiser Git pour « {} » ?", ws.name)
+    };
     row![
-        text(format!("Réinitialiser Git pour « {} » ?", ws.name))
-            .size(FontSize::SM)
-            .style(theme::muted_text),
+        text(message).size(FontSize::SM).style(theme::muted_text),
         Space::new().width(Length::Fill),
         components::button::ghost::<Message>(
             "Annuler",

@@ -15,5 +15,5 @@ pub use manager::{
     git_current_branch, git_has_remote, git_has_uncommitted, git_has_unpushed_commits, git_head,
     git_init, git_is_repo, git_list_remote_branches, git_probe_status, git_pull_new_repo, git_push,
     git_push_ref, git_remote_url, git_remove_remote, git_rename_current_branch, git_seed_remote,
-    git_set_remote_url, git_ssh_env, tokenize_remote_url,
+    git_set_remote_url, git_ssh_env, remove_local_git_dir, tokenize_remote_url,
 };

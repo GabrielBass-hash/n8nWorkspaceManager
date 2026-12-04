@@ -106,9 +106,138 @@ pub fn token_creation_url() -> String {
         .to_string()
 }
 
+/// Supprime un dépôt distant GitHub via `gh repo delete --yes`.
+///
+/// *remote_url* doit désigner un dépôt GitHub (HTTPS ou SSH). *token* est
+/// transmis à `gh` via `GH_TOKEN` ; il n'est jamais écrit sur disque.
+///
+/// Best effort côté appelant : retourne `Err` si l'URL n'est pas un dépôt
+/// GitHub ou si `gh` échoue, sans paniquer.
+pub fn gh_delete_repo(remote_url: &str, token: &str) -> Result<(), String> {
+    gh_delete_repo_with("gh", remote_url, token)
+}
+
+/// Variante injectable de [`gh_delete_repo`] pour les tests.
+///
+/// `gh_bin` est le chemin du binaire `gh` à exécuter ; en production c'est
+/// simplement `"gh"` (résolu via `PATH`).
+pub(crate) fn gh_delete_repo_with(
+    gh_bin: &str,
+    remote_url: &str,
+    token: &str,
+) -> Result<(), String> {
+    let slug = crate::workspaces::ci::github_repo_path(Some(remote_url))
+        .ok_or_else(|| format!("URL de dépôt GitHub non reconnue : {remote_url}"))?;
+    let output = Command::new(gh_bin)
+        .args(["repo", "delete", "--yes", &slug])
+        .env("GH_TOKEN", token)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("`gh` introuvable ou non exécutable : {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let lower = stderr.to_lowercase();
+        // Supprimer un dépôt déjà absent est idempotent : l'objectif de
+        // cohérence (pas de distant sans local) est déjà atteint.
+        if lower.contains("not found") || lower.contains("could not resolve") {
+            Ok(())
+        } else if stderr.is_empty() {
+            Err(format!(
+                "`gh repo delete {slug}` a échoué ({})",
+                output.status
+            ))
+        } else {
+            Err(stderr)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Crée un faux binaire `gh` qui consigne ses arguments et sort avec *code*.
+    #[cfg(unix)]
+    fn fake_gh(tmpdir: &tempfile::TempDir, code: i32) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = tmpdir.path().join("gh");
+        let args_file = tmpdir.path().join("gh-args.txt");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit {}\n",
+            args_file.display(),
+            code
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_gh_delete_repo_calls_gh_with_slug_https() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let gh = fake_gh(&tmpdir, 0);
+        gh_delete_repo_with(
+            gh.to_str().unwrap(),
+            "https://github.com/owner/repo.git",
+            "tok",
+        )
+        .unwrap();
+        let args = std::fs::read_to_string(tmpdir.path().join("gh-args.txt")).unwrap();
+        assert!(args.contains("repo"));
+        assert!(args.contains("delete"));
+        assert!(args.contains("--yes"));
+        assert!(args.contains("owner/repo"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_gh_delete_repo_calls_gh_with_slug_ssh() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let gh = fake_gh(&tmpdir, 0);
+        gh_delete_repo_with(gh.to_str().unwrap(), "git@github.com:owner/repo.git", "tok").unwrap();
+        let args = std::fs::read_to_string(tmpdir.path().join("gh-args.txt")).unwrap();
+        assert!(args.contains("owner/repo"));
+    }
+
+    #[test]
+    fn test_gh_delete_repo_rejects_non_github_url() {
+        let result = gh_delete_repo_with("/definitely/missing/gh", "not-a-url", "tok");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("non reconnue"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_gh_delete_repo_returns_error_when_gh_fails() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let gh = fake_gh(&tmpdir, 1);
+        let result = gh_delete_repo_with(
+            gh.to_str().unwrap(),
+            "https://github.com/owner/repo.git",
+            "tok",
+        );
+        assert!(result.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_gh_delete_repo_treats_not_found_as_success() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = tmpdir.path().join("gh");
+        std::fs::write(&path, "#!/bin/sh\necho 'HTTP 404: Not Found' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let result = gh_delete_repo_with(
+            path.to_str().unwrap(),
+            "https://github.com/owner/repo.git",
+            "tok",
+        );
+        assert!(result.is_ok());
+    }
 
     #[test]
     fn test_resolve_github_token_configured_priority() {

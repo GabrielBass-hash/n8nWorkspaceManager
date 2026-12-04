@@ -294,6 +294,24 @@ pub fn ensure_local_excludes(path: &Path) {
     let _ = std::fs::write(&excludes, format!("{existing}{separator}{EXCLUDE_BODY}"));
 }
 
+/// Supprime le dépôt git local d'un workspace : `.git` et fichier de lock.
+///
+/// Les fichiers de travail (exports n8n, base managée, etc.) sont conservés :
+/// seule la couche de versionnement disparaît. Idempotent (pas d'erreur si
+/// `.git` est absent).
+pub fn remove_local_git_dir(workflows_dir: &Path) -> Result<(), String> {
+    let git_dir = workflows_dir.join(".git");
+    if git_dir.exists() {
+        std::fs::remove_dir_all(&git_dir)
+            .map_err(|e| format!("suppression de {} impossible : {e}", git_dir.display()))?;
+    }
+    let lock = workflows_dir.join(GIT_LOCK_FILENAME);
+    if lock.exists() {
+        let _ = std::fs::remove_file(&lock);
+    }
+    Ok(())
+}
+
 /// Clone a remote repository into *dest*.
 pub fn git_clone(url: &str, dest: &Path) {
     if let Some(parent) = dest.parent() {
@@ -1146,5 +1164,36 @@ mod tests {
         let second = fs::read_to_string(&excludes).unwrap();
         let count_second = second.matches(".n8n-launcher.git.lock").count();
         assert_eq!(count_first, count_second);
+    }
+
+    #[test]
+    fn test_remove_local_git_dir_removes_git_keeps_worktree() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        fs::write(path.join("export.json"), "{\"name\":\"wf\"}").unwrap();
+        remove_local_git_dir(&path).unwrap();
+        assert!(!path.join(".git").exists());
+        assert!(path.join("export.json").exists());
+        assert!(path.join("README.md").exists());
+    }
+
+    #[test]
+    fn test_remove_local_git_dir_no_git_is_noop() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = tmpdir.path().join("plain");
+        fs::create_dir_all(&path).unwrap();
+        assert!(remove_local_git_dir(&path).is_ok());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn test_remove_local_git_dir_removes_lock_file() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = make_repo(&tmpdir);
+        let lock = path.join(GIT_LOCK_FILENAME);
+        fs::write(&lock, "").unwrap();
+        remove_local_git_dir(&path).unwrap();
+        assert!(!lock.exists());
+        assert!(!path.join(".git").exists());
     }
 }
