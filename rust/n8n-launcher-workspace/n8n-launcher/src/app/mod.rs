@@ -807,6 +807,9 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                             "Nom du repo GitHub requis".to_string(),
                         ));
                     }
+                    // Les repos créés par le projet ne prennent pas le camelCase :
+                    // nom normalisé en kebab-case minuscule.
+                    let repo_name = crate::github::api::normalize_repo_name(&repo_name);
                     let client = crate::github::api::GitHubClient::new(&token, 30)
                         .map_err(|e| WorkspaceOpError::Other(e.to_string()))?;
                     // Si le dépôt existe déjà sur GitHub, on le réutilise plutôt

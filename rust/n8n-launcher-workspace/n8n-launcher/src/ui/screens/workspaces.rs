@@ -624,29 +624,12 @@ fn card_actions_front<'a>(ws: &'a Workspace, is_busy: bool) -> Element<'a, Messa
 
 /// Suggère un nom de dépôt GitHub à partir du nom du workspace.
 ///
-/// La casse est préservée (les majuscules du nom du workspace sont conservées),
-/// les caractères non alphanumériques sont remplacés par `-`, les tirets
-/// consécutifs sont fusionnés et les bords sont nettoyés. Un nom vide retombe
-/// sur `n8n-workspace`. Pur et testé : la valeur pré-remplie doit être stable
+/// Kebab-case minuscule, sans camelCase ni PascalCase (voir
+/// [`crate::github::api::normalize_repo_name`]) ; un nom vide retombe sur
+/// `n8n-workspace`. Pur et testé : la valeur pré-remplie doit être stable
 /// entre deux rendus.
 fn suggest_repo_name(name: &str) -> String {
-    let mut out = String::new();
-    let mut last_dash = false;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch);
-            last_dash = false;
-        } else if !last_dash && !out.is_empty() {
-            out.push('-');
-            last_dash = true;
-        }
-    }
-    let trimmed = out.trim_matches('-').to_string();
-    if trimmed.is_empty() {
-        "n8n-workspace".to_string()
-    } else {
-        trimmed
-    }
+    crate::github::api::normalize_repo_name(name)
 }
 
 /// Carte face arrière : état Git, checklist de préparation.
@@ -919,10 +902,12 @@ mod tests {
 
     #[test]
     fn test_suggest_repo_name_normalizes() {
-        // La casse est préservée : « Mon Workspace N8N » reste « Mon-Workspace-N8N ».
-        assert_eq!(suggest_repo_name("Mon Workspace N8N"), "Mon-Workspace-N8N");
-        assert_eq!(suggest_repo_name("  Projet  #1  "), "Projet-1");
-        assert_eq!(suggest_repo_name("Mon-Repo"), "Mon-Repo");
+        // Kebab-case minuscule, sans camelCase ni PascalCase.
+        assert_eq!(suggest_repo_name("Mon Workspace N8N"), "mon-workspace-n8n");
+        assert_eq!(suggest_repo_name("  Projet  #1  "), "projet-1");
+        assert_eq!(suggest_repo_name("Mon-Repo"), "mon-repo");
+        assert_eq!(suggest_repo_name("monWorkspace"), "mon-workspace");
+        assert_eq!(suggest_repo_name("MonWorkspace"), "mon-workspace");
         assert_eq!(suggest_repo_name("--"), "n8n-workspace");
         assert_eq!(suggest_repo_name(""), "n8n-workspace");
     }

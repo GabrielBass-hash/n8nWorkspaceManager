@@ -202,7 +202,49 @@ pub fn list_user_repos(client: &GitHubClient) -> Result<Vec<Value>, GitHubError>
         .unwrap_or_default())
 }
 
+/// Normalise un nom de dépôt créé par le projet : kebab-case minuscule,
+/// sans camelCase ni PascalCase.
+///
+/// Les frontières de mot camelCase/PascalCase (`monRepo`, `MonRepo`,
+/// `HTTPServer`, `monREPO`) deviennent des tirets ; les caractères non
+/// alphanumériques sont remplacés par `-` ; les tirets consécutifs sont
+/// fusionnés et les bords sont nettoyés. Un nom vide retombe sur
+/// `n8n-workspace`. Pur et testé.
+pub fn normalize_repo_name(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::new();
+    let mut last_dash = false;
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch.is_ascii_alphanumeric() {
+            // Frontière camelCase / PascalCase avant une majuscule.
+            if ch.is_ascii_uppercase() && !out.is_empty() && !last_dash {
+                let prev = chars[i - 1];
+                let after_lower = prev.is_ascii_lowercase();
+                let acronym_end = prev.is_ascii_uppercase()
+                    && chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+                if after_lower || acronym_end {
+                    out.push('-');
+                }
+            }
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "n8n-workspace".to_string()
+    } else {
+        trimmed
+    }
+}
+
 /// Crée un dépôt et retourne son URL HTTPS propre (sans token).
+///
+/// Le nom du dépôt est normalisé avec [`normalize_repo_name`] : les dépôts
+/// créés par le projet ne prennent pas le camelCase.
 pub fn create_repo(
     client: &GitHubClient,
     name: &str,
@@ -210,6 +252,7 @@ pub fn create_repo(
     description: Option<&str>,
     owner: Option<&str>,
 ) -> Result<String, GitHubError> {
+    let name = normalize_repo_name(name);
     let account = owner
         .map(|o| o.to_string())
         .or_else(|| github_owner(client).ok())
@@ -407,6 +450,38 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[test]
+    fn test_normalize_repo_name_kebab_case() {
+        // Pas de camelCase ni PascalCase : kebab-case minuscule.
+        assert_eq!(normalize_repo_name("monWorkspace"), "mon-workspace");
+        assert_eq!(normalize_repo_name("MonWorkspace"), "mon-workspace");
+        assert_eq!(normalize_repo_name("mon-WORKSPACE"), "mon-workspace");
+        assert_eq!(normalize_repo_name("HTTPServer"), "http-server");
+        assert_eq!(normalize_repo_name("monREPO"), "mon-repo");
+        assert_eq!(
+            normalize_repo_name("Mon Workspace N8N"),
+            "mon-workspace-n8n"
+        );
+        assert_eq!(normalize_repo_name("N8N"), "n8n");
+        assert_eq!(normalize_repo_name("mon_repo"), "mon-repo");
+        assert_eq!(normalize_repo_name("  Projet  #1  "), "projet-1");
+        assert_eq!(normalize_repo_name("Mon-Repo"), "mon-repo");
+        assert_eq!(normalize_repo_name("--mon--repo--"), "mon-repo");
+        // Idempotent.
+        assert_eq!(
+            normalize_repo_name(&normalize_repo_name("monWorkspace")),
+            "mon-workspace"
+        );
+    }
+
+    #[test]
+    fn test_normalize_repo_name_empty_fallback() {
+        assert_eq!(normalize_repo_name(""), "n8n-workspace");
+        assert_eq!(normalize_repo_name("   "), "n8n-workspace");
+        assert_eq!(normalize_repo_name("--"), "n8n-workspace");
+        assert_eq!(normalize_repo_name("###"), "n8n-workspace");
+    }
 
     struct MockGitHubServer {
         _thread: Option<std::thread::JoinHandle<()>>,
