@@ -168,6 +168,100 @@ impl CloseSequence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::models::{DbConfig, DbMode, Workspace, WorkspaceState};
+    use std::collections::HashMap;
+    use std::fs::Permissions;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    // =========================================================================
+    // Faux serveur HTTP n8n pour les tests de CloseSequence.
+    // =========================================================================
+
+    struct MockN8nServer {
+        _thread: Option<std::thread::JoinHandle<()>>,
+        _stop: Arc<AtomicBool>,
+        port: u16,
+    }
+
+    impl MockN8nServer {
+        fn new(routes: HashMap<String, String>) -> Self {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            listener.set_nonblocking(true).unwrap();
+            let routes = Arc::new(Mutex::new(routes));
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread = {
+                let routes = routes.clone();
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match listener.accept() {
+                            Ok((mut stream, _)) => {
+                                let _ = stream.set_nonblocking(false);
+                                let routes = routes.clone();
+                                std::thread::spawn(move || {
+                                    let mut buf = [0u8; 4096];
+                                    let _ = stream.read(&mut buf);
+                                    let path = std::str::from_utf8(&buf)
+                                        .ok()
+                                        .and_then(|s| s.lines().next())
+                                        .and_then(|l| l.split_whitespace().nth(1))
+                                        .unwrap_or("/");
+                                    let body = routes
+                                        .lock()
+                                        .unwrap()
+                                        .get(path)
+                                        .cloned()
+                                        .unwrap_or_else(|| "{\"error\":\"not found\"}".to_string());
+                                    let status = if routes.lock().unwrap().contains_key(path) {
+                                        "200 OK"
+                                    } else {
+                                        "404 Not Found"
+                                    };
+                                    let resp = format!(
+                                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                        body.len(),
+                                        body
+                                    );
+                                    let _ = stream.write_all(resp.as_bytes());
+                                });
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                })
+            };
+            Self {
+                _thread: Some(thread),
+                _stop: stop,
+                port,
+            }
+        }
+
+        fn url(&self) -> String {
+            format!("http://127.0.0.1:{}", self.port)
+        }
+
+        fn port(&self) -> u16 {
+            self.port
+        }
+    }
+
+    impl Drop for MockN8nServer {
+        fn drop(&mut self) {
+            self._stop.store(true, Ordering::SeqCst);
+        }
+    }
 
     #[test]
     fn test_close_hooks_default() {
@@ -229,5 +323,113 @@ mod tests {
         // Workspace STOPPED, pas de git remote : sync/stop sont best-effort.
         assert!(seq.run());
         assert!(!progress.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_close_sequence_running_workspace_exports_then_stops() {
+        // Instance n8n distante avec un workflow.
+        let server = MockN8nServer::new(HashMap::from([
+            (
+                "/workflows".to_string(),
+                r#"{"data":[{"id":"w1","name":"Close Wf"}]}"#.to_string(),
+            ),
+            (
+                "/workflows/w1".to_string(),
+                r#"{"id":"w1","name":"Close Wf","nodes":[{"type":"n1"}]}"#.to_string(),
+            ),
+        ]));
+
+        let tmpdir = tempfile::tempdir().unwrap();
+        let base = tmpdir.path();
+
+        // --- Faux binaire Docker : fait croire que le conteneur n8n tourne ---
+        let docker_sh = base.join("fake-docker");
+        std::fs::write(
+            &docker_sh,
+            r#"#!/bin/bash
+if [[ "$1" == "ps" && " $* " == *" --format json "* ]]; then
+  echo '{"Labels":{"com.docker.compose.project":"n8n-ws-ws-close","com.docker.compose.service":"n8n"},"State":"running"}'
+fi
+exit 0
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&docker_sh, Permissions::from_mode(0o755)).unwrap();
+
+        let docker = crate::docker::manager::DockerManager::new(docker_sh.to_str().unwrap());
+
+        let store = crate::core::config::ConfigStore::new(base.join("launcher.db"));
+        let config = crate::core::models::AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            base.join("work"),
+        );
+        store.save(&config).unwrap();
+        let manager = crate::workspaces::manager::WorkspaceManager::new(&store, &docker);
+
+        let wdir = base.join("ws-close");
+        let pipelines_dir = wdir.join("n8nPipelines");
+        std::fs::create_dir_all(&pipelines_dir).unwrap();
+
+        // Fichier compose requis pour que reconcile_all entre dans la branche docker.
+        let compose_path = crate::core::paths::compose_file("ws-close").unwrap();
+        if let Some(parent) = compose_path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&compose_path, "version: '3'\nservices:\n  n8n:\n    image: n8nio/n8n\n").unwrap();
+
+        // Workspace RUNNING avec une clé API pointant vers le faux n8n.
+        let mut ws = Workspace::new(
+            "ws-close".to_string(),
+            "Close WS".to_string(),
+            wdir.clone(),
+            server.port(),
+            DbConfig::new(DbMode::NONE),
+        );
+        ws.state = WorkspaceState::RUNNING;
+        ws.api_key = Some("test-key".to_string());
+        let id = ws.id.clone();
+        manager
+            .store()
+            .mutate(|config| {
+                config.workspaces.push(ws);
+            })
+            .unwrap();
+
+        let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let hooks = CloseHooks {
+            on_progress: Some({
+                let progress = progress.clone();
+                Box::new(move |msg| {
+                    progress.lock().unwrap().push(msg);
+                })
+            }),
+            on_sync_failed: None,
+            on_stop_failed: None,
+            on_push_failed: None,
+        };
+        let seq = CloseSequence::new(&manager, hooks);
+
+        // La fermeture ordonnée doit exporter puis arrêter.
+        assert!(seq.run());
+
+        // Le workflow doit avoir été exporté dans n8nPipelines et à la racine.
+        assert!(
+            pipelines_dir.join("Close_Wf-w1.json").exists(),
+            "export dans n8nPipelines lors de la fermeture"
+        );
+        assert!(
+            wdir.join("Close_Wf-w1.json").exists(),
+            "export miroir à la racine lors de la fermeture"
+        );
+
+        // Le workspace est maintenant STOPPED.
+        let updated = manager.find(&id).unwrap();
+        assert_eq!(updated.state, WorkspaceState::STOPPED);
+
+        // Les messages de progression ont été émis.
+        let msgs = progress.lock().unwrap();
+        assert!(!msgs.is_empty());
+        assert!(msgs.iter().any(|m| m.contains("synchronisation")));
     }
 }

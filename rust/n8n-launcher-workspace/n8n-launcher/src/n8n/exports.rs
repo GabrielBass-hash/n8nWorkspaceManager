@@ -292,4 +292,84 @@ mod tests {
             "erreur attendue de récursion, obtenu : {err:?}"
         );
     }
+
+    #[test]
+    fn test_create_payload_drops_all_server_reserved_fields() {
+        // Les champs réservés au serveur ne doivent jamais traverser le POST
+        // de création (schéma n8n additionalProperties: false).
+        let workflow = serde_json::json!({
+            "name": "Test",
+            "nodes": [],
+            "connections": {},
+            "settings": {},
+            "description": "drop me",
+            "active": true,
+            "triggerCount": 3,
+            "shared": false,
+            "staticData": {},
+            "pinData": {},
+        });
+        let payload = create_payload(&workflow);
+        assert_eq!(
+            payload.get("name").and_then(|v| v.as_str()),
+            Some("Test")
+        );
+        assert!(payload.get("description").is_none());
+        assert!(payload.get("active").is_none());
+        assert!(payload.get("triggerCount").is_none());
+        assert!(payload.get("shared").is_none());
+        // Les champs whitelistés sont conservés.
+        assert!(payload.get("nodes").is_some());
+        assert!(payload.get("connections").is_some());
+        assert!(payload.get("settings").is_some());
+        assert!(payload.get("staticData").is_some());
+        assert!(payload.get("pinData").is_some());
+    }
+
+    #[test]
+    fn test_export_filename_special_characters_sanitized() {
+        // Espaces, slash, points, accents -> remplacés par des underscores.
+        assert_eq!(
+            export_filename("Mon/Workflow.Test", "1"),
+            "Mon_Workflow_Test-1.json"
+        );
+        // Nom uniquement composé de caractères non sûrs -> fallback "workflow".
+        assert_eq!(export_filename("   ", "2"), "workflow-2.json");
+        // Unicode conservé si alphanumérique.
+        assert_eq!(
+            export_filename("Déjà Vu", "3"),
+            "Déjà_Vu-3.json"
+        );
+    }
+
+    #[test]
+    fn test_parse_export_id_edge_cases() {
+        // Pas d'extension .json -> None.
+        assert_eq!(parse_export_id("Meteo-42"), None);
+        // Plusieurs tirets : l'id est le dernier segment après le dernier tiret.
+        assert_eq!(
+            parse_export_id("Mon-Workflow-42.json"),
+            Some("42".to_string())
+        );
+        // Pas d'id numérique après le tiret -> None.
+        assert_eq!(parse_export_id("Meteo-.json"), None);
+        // Chemin avec répertoires (n8nPipelines/...).
+        assert_eq!(
+            parse_export_id("n8nPipelines/Mon-Workflow-42.json"),
+            Some("42".to_string())
+        );
+    }
+
+    #[test]
+    fn test_workflow_keys_exhaustive_list() {
+        // La whitelist est la source unique de vérité pour les champs envoyés
+        // à n8n lors de la création. Elle doit contenir exactement les 9 champs
+        // attendus, aucun de plus ni de moins.
+        let expected: &[&str] = &[
+            "name", "nodes", "connections", "settings", "staticData",
+            "pinData", "nodeGroups", "projectId", "parentFolderId",
+        ];
+        assert_eq!(WORKFLOW_KEYS, expected);
+        assert_eq!(WORKFLOW_KEYS.len(), 9);
+    }
 }
