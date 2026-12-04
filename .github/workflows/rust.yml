@@ -17,6 +17,33 @@ env:
   WORKSPACE_DIR: rust/n8n-launcher-workspace
 
 jobs:
+  lint:
+    name: Lint (fmt + clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-cargo-reg-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Check formatting
+        working-directory: ${{ env.WORKSPACE_DIR }}
+        run: cargo fmt --check --all
+
+      - name: Run clippy (deny warnings)
+        working-directory: ${{ env.WORKSPACE_DIR }}
+        run: cargo clippy --workspace --all-features -- -D warnings
+
   test:
     name: Tests ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

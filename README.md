@@ -211,18 +211,29 @@ The workspace recommends `rust-analyzer`, and `Ctrl+Shift+B` runs `cargo build`.
 ## CI and releases
 
 `.github/workflows/rust.yml` runs `cargo test --workspace --all-features` on
-`ubuntu-latest`, `macos-latest` and `windows-latest` (`fail-fast: false`), then
-`cargo test --test docker_integration` on Ubuntu and
+`ubuntu-latest`, `macos-latest` and `windows-latest` (`fail-fast: false`), a
+dedicated `lint` job (`cargo fmt --check` + `cargo clippy -- -D warnings`),
+then `cargo test --test docker_integration` on Ubuntu and
 `cargo build --workspace --release` plus a `--self-test` smoke test on all three
-OS. The binaries are uploaded as artifacts.
+OS. Versioned binaries are uploaded as artifacts.
 
-`.github/workflows/release.yml` fires only on pushes to `main`. It reads the
-version from `[workspace.package]` in `rust/n8n-launcher-workspace/Cargo.toml`,
-compares it with the last `v<version>` tag, and builds and publishes three raw
-binaries only when the version has changed. The version is single-source SemVer:
-the crate inherits it through `version.workspace = true`. Bump it by hand; there
-is no automatic bump. Releases ship **raw binaries** — there is no `.dmg` and no
-AppImage in this rewrite.
+`.github/workflows/release.yml` fires only on pushes to `main` (or tag pushes).
+It reads the version from `[workspace.package]` in
+`rust/n8n-launcher-workspace/Cargo.toml`, compares it with the last `v<version>`
+tag, and builds and publishes only when the version has changed. The version is
+single-source SemVer: the crate inherits it through `version.workspace = true`.
+Bump it by hand; there is no automatic bump.
+
+Releases ship **versioned artifacts** with SHA256 checksums:
+
+- `n8n-launcher-<version>-macos-x64.dmg` / `-macos-arm64.dmg` — double-clic,
+  glisser `n8n-launcher.app` dans `/Applications`
+- `n8n-launcher-<version>-linux-x64` — binaire standalone
+- `n8n-launcher-<version>-windows-x64.exe` — double-clic
+- `n8n-launcher-<version>-SHA256SUMS.txt` — checksums pour vérification
+
+Consulter [INSTALL.md](INSTALL.md) pour la procédure d'installation par
+plateforme.
 
 ## État de la réécriture / Écarts connus
 
@@ -261,6 +272,4 @@ are not finished features:
 - **`disable_ci()` only flips the persisted flag** — unlike the old behaviour it
   does not delete the generated workflow, validator or runner files, and
   `ci_credentials_payload()` currently just serializes the selected values.
-- **No application packaging or lint gate.** The PyInstaller, DMG and AppImage
-  scripts are gone; `scripts/build.sh` only copies the binary to `dist/`, and
-  `rust.yml` configures neither `cargo fmt --check` nor `cargo clippy`.
+
