@@ -214,12 +214,10 @@ mod tests {
                                         .and_then(|s| s.lines().next())
                                         .and_then(|l| l.split_whitespace().nth(1))
                                         .unwrap_or("/");
-                                    let body = routes
-                                        .lock()
-                                        .unwrap()
-                                        .get(path)
-                                        .cloned()
-                                        .unwrap_or_else(|| "{\"error\":\"not found\"}".to_string());
+                                    let body =
+                                        routes.lock().unwrap().get(path).cloned().unwrap_or_else(
+                                            || "{\"error\":\"not found\"}".to_string(),
+                                        );
                                     let status = if routes.lock().unwrap().contains_key(path) {
                                         "200 OK"
                                     } else {
@@ -376,7 +374,11 @@ exit 0
         if let Some(parent) = compose_path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        std::fs::write(&compose_path, "version: '3'\nservices:\n  n8n:\n    image: n8nio/n8n\n").unwrap();
+        std::fs::write(
+            &compose_path,
+            "version: '3'\nservices:\n  n8n:\n    image: n8nio/n8n\n",
+        )
+        .unwrap();
 
         // Workspace RUNNING avec une clé API pointant vers le faux n8n.
         let mut ws = Workspace::new(

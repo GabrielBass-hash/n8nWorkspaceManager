@@ -64,12 +64,10 @@ mod tests {
                                         .and_then(|s| s.lines().next())
                                         .and_then(|l| l.split_whitespace().nth(1))
                                         .unwrap_or("/");
-                                    let body = routes
-                                        .lock()
-                                        .unwrap()
-                                        .get(path)
-                                        .cloned()
-                                        .unwrap_or_else(|| "{\"error\":\"not found\"}".to_string());
+                                    let body =
+                                        routes.lock().unwrap().get(path).cloned().unwrap_or_else(
+                                            || "{\"error\":\"not found\"}".to_string(),
+                                        );
                                     let status = if routes.lock().unwrap().contains_key(path) {
                                         "200 OK"
                                     } else {
@@ -634,8 +632,14 @@ mod tests {
             pipelines_dir.join("Wf_Two-w2.json").exists(),
             "w2 exporté dans n8nPipelines"
         );
-        assert!(wdir.join("Wf_One-w1.json").exists(), "w1 exporté à la racine (miroir)");
-        assert!(wdir.join("Wf_Two-w2.json").exists(), "w2 exporté à la racine (miroir)");
+        assert!(
+            wdir.join("Wf_One-w1.json").exists(),
+            "w1 exporté à la racine (miroir)"
+        );
+        assert!(
+            wdir.join("Wf_Two-w2.json").exists(),
+            "w2 exporté à la racine (miroir)"
+        );
 
         // L'état du workspace est maintenant STOPPED.
         let updated = manager.find(&id).unwrap();
@@ -682,7 +686,10 @@ mod tests {
 
         // Aucun fichier d'export ne doit avoir été créé.
         let pipelines_dir = wdir.join("n8nPipelines");
-        assert!(!pipelines_dir.exists(), "pas de dossier n8nPipelines créé sans clé");
+        assert!(
+            !pipelines_dir.exists(),
+            "pas de dossier n8nPipelines créé sans clé"
+        );
         let updated = manager.find(&id).unwrap();
         assert_eq!(updated.state, WorkspaceState::STOPPED);
     }
@@ -716,7 +723,8 @@ mod tests {
         let wdir = base.join("ws-fields");
         std::fs::create_dir_all(&wdir).unwrap();
 
-        let id = add_running_workspace_with_key(&manager, "Fields WS", &wdir, server.port(), "test-key");
+        let id =
+            add_running_workspace_with_key(&manager, "Fields WS", &wdir, server.port(), "test-key");
 
         let _ = manager.stop_with_sync(&id);
 

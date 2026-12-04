@@ -713,8 +713,7 @@ mod tests {
                                     Ok(t) => t,
                                     Err(_) => return,
                                 };
-                                let Some((method, path, body_str)) =
-                                    parse_http_request(text)
+                                let Some((method, path, body_str)) = parse_http_request(text)
                                 else {
                                     let _ = stream.write_all(
                                         b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n",
@@ -723,12 +722,7 @@ mod tests {
                                 };
 
                                 let (status, body) = handle_request(
-                                    &method,
-                                    &path,
-                                    &body_str,
-                                    &workflows,
-                                    &posts,
-                                    &next_id,
+                                    &method, &path, &body_str, &workflows, &posts, &next_id,
                                 );
                                 let resp = format!(
                                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -816,8 +810,7 @@ mod tests {
                         .collect();
                     (
                         "200 OK".to_string(),
-                        serde_json::to_string(&serde_json::json!({"data": list}))
-                            .unwrap(),
+                        serde_json::to_string(&serde_json::json!({"data": list})).unwrap(),
                     )
                 } else if let Some(rest) = path.strip_prefix("/workflows/") {
                     let id = rest.split('/').next().unwrap_or(rest);
@@ -851,9 +844,7 @@ mod tests {
                         if !WORKFLOW_KEYS.contains(&key.as_str()) {
                             return (
                                 "400 Bad Request".to_string(),
-                                format!(
-                                    r#"{{"error":"champ interdit '{key}'"}}"#,
-                                ),
+                                format!(r#"{{"error":"champ interdit '{key}'"}}"#,),
                             );
                         }
                     }
@@ -864,13 +855,13 @@ mod tests {
                 if let Some(obj) = workflow.as_object_mut() {
                     obj.insert("id".to_string(), Value::String(id.clone()));
                     if obj.get("name").is_none() {
-                        obj.insert(
-                            "name".to_string(),
-                            Value::String(format!("Workflow {id}")),
-                        );
+                        obj.insert("name".to_string(), Value::String(format!("Workflow {id}")));
                     }
                 }
-                workflows.lock().unwrap().insert(id.clone(), workflow.clone());
+                workflows
+                    .lock()
+                    .unwrap()
+                    .insert(id.clone(), workflow.clone());
 
                 let name = workflow
                     .get("name")
@@ -879,8 +870,7 @@ mod tests {
                     .to_string();
                 (
                     "200 OK".to_string(),
-                    serde_json::to_string(&serde_json::json!({"id": id, "name": name}))
-                        .unwrap(),
+                    serde_json::to_string(&serde_json::json!({"id": id, "name": name})).unwrap(),
                 )
             }
             _ => (
@@ -914,14 +904,16 @@ mod tests {
     fn test_export_then_import_preserves_name_and_strips_server_fields() {
         // Instance source : 2 workflows avec noms et champs serveur.
         let source = StatefulMockN8n::new().unwrap();
-        source.workflows.lock().unwrap().insert(
-            "w1".to_string(),
-            fixture_workflow("w1", "Mon Workflow !"),
-        );
-        source.workflows.lock().unwrap().insert(
-            "w2".to_string(),
-            fixture_workflow("w2", "Simple Workflow"),
-        );
+        source
+            .workflows
+            .lock()
+            .unwrap()
+            .insert("w1".to_string(), fixture_workflow("w1", "Mon Workflow !"));
+        source
+            .workflows
+            .lock()
+            .unwrap()
+            .insert("w2".to_string(), fixture_workflow("w2", "Simple Workflow"));
 
         // --- EXPORT vers un dossier local ---
         let dir = tempfile::tempdir().unwrap();
@@ -1125,10 +1117,11 @@ mod tests {
     #[test]
     fn test_export_writes_pipelines_and_root_dirs() {
         let source = StatefulMockN8n::new().unwrap();
-        source.workflows.lock().unwrap().insert(
-            "w1".to_string(),
-            fixture_workflow("w1", "Dual Dir"),
-        );
+        source
+            .workflows
+            .lock()
+            .unwrap()
+            .insert("w1".to_string(), fixture_workflow("w1", "Dual Dir"));
 
         let dir = tempfile::tempdir().unwrap();
         let mirror = dir.path().join("mirror");
@@ -1158,7 +1151,10 @@ mod tests {
         let report = runner.export_all(Some(&mirror)).unwrap();
         assert_eq!(report.pulled, 0);
 
-        assert!(!dir.path().join("Old-999.json").exists(), "orphelin supprimé");
+        assert!(
+            !dir.path().join("Old-999.json").exists(),
+            "orphelin supprimé"
+        );
         assert!(
             !mirror.join("Old-888.json").exists(),
             "orphelin miroir supprimé"
@@ -1175,7 +1171,11 @@ mod tests {
 
         let wf = fixture_workflow("dedup-1", "Dedup Workflow");
         let text = serde_json::to_string(&wf).unwrap();
-        std::fs::write(pipelines_dir.path().join("Dedup_Workflow-dedup-1.json"), &text).unwrap();
+        std::fs::write(
+            pipelines_dir.path().join("Dedup_Workflow-dedup-1.json"),
+            &text,
+        )
+        .unwrap();
         std::fs::write(root_dir.path().join("Dedup_Workflow-dedup-1.json"), &text).unwrap();
 
         let client = N8nApiClient::new(&target.url(), "key", 5).unwrap();
@@ -1187,14 +1187,22 @@ mod tests {
         let r2 = runner2.import_all().unwrap();
         assert_eq!(r2.pushed, 0, "deuxième dossier : skipped (id déjà présent)");
         assert_eq!(r2.skipped, 1);
-        assert_eq!(target.workflow_count(), 1, "un seul workflow, pas de doublon");
+        assert_eq!(
+            target.workflow_count(),
+            1,
+            "un seul workflow, pas de doublon"
+        );
     }
 
     #[test]
     fn test_import_invalid_json_skips_without_panic() {
         let target = StatefulMockN8n::new().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("Broken-1.json"), "ceci n'est pas du json {{{").unwrap();
+        std::fs::write(
+            dir.path().join("Broken-1.json"),
+            "ceci n'est pas du json {{{",
+        )
+        .unwrap();
 
         let client = N8nApiClient::new(&target.url(), "key", 5).unwrap();
         let runner = SyncRunner::new(client, dir.path().to_path_buf());
@@ -1215,7 +1223,8 @@ mod tests {
             serde_json::to_string(&serde_json::json!({
                 "id": "55",
                 "nodes": [{"type": "n8n-nodes-base.manualTrigger"}],
-            })).unwrap(),
+            }))
+            .unwrap(),
         )
         .unwrap();
 
@@ -1231,10 +1240,11 @@ mod tests {
     fn test_export_all_handles_multiple_workflows() {
         let source = StatefulMockN8n::new().unwrap();
         for (i, id) in ["a", "b", "c"].iter().enumerate() {
-            source.workflows.lock().unwrap().insert(
-                id.to_string(),
-                fixture_workflow(id, &format!("Wf {i}")),
-            );
+            source
+                .workflows
+                .lock()
+                .unwrap()
+                .insert(id.to_string(), fixture_workflow(id, &format!("Wf {i}")));
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -1242,6 +1252,10 @@ mod tests {
         let runner = SyncRunner::new(client, dir.path().to_path_buf());
         let report = runner.export_all(None).unwrap();
         assert_eq!(report.pulled, 3);
-        assert_eq!(dir.path().read_dir().unwrap().count(), 3, "trois fichiers exportés");
+        assert_eq!(
+            dir.path().read_dir().unwrap().count(),
+            3,
+            "trois fichiers exportés"
+        );
     }
 }

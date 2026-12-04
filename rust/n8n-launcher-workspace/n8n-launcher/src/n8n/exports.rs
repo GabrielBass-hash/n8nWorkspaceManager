@@ -310,10 +310,7 @@ mod tests {
             "pinData": {},
         });
         let payload = create_payload(&workflow);
-        assert_eq!(
-            payload.get("name").and_then(|v| v.as_str()),
-            Some("Test")
-        );
+        assert_eq!(payload.get("name").and_then(|v| v.as_str()), Some("Test"));
         assert!(payload.get("description").is_none());
         assert!(payload.get("active").is_none());
         assert!(payload.get("triggerCount").is_none());
@@ -336,10 +333,7 @@ mod tests {
         // Nom uniquement composé de caractères non sûrs -> fallback "workflow".
         assert_eq!(export_filename("   ", "2"), "workflow-2.json");
         // Unicode conservé si alphanumérique.
-        assert_eq!(
-            export_filename("Déjà Vu", "3"),
-            "Déjà_Vu-3.json"
-        );
+        assert_eq!(export_filename("Déjà Vu", "3"), "Déjà_Vu-3.json");
     }
 
     #[test]
@@ -366,8 +360,15 @@ mod tests {
         // à n8n lors de la création. Elle doit contenir exactement les 9 champs
         // attendus, aucun de plus ni de moins.
         let expected: &[&str] = &[
-            "name", "nodes", "connections", "settings", "staticData",
-            "pinData", "nodeGroups", "projectId", "parentFolderId",
+            "name",
+            "nodes",
+            "connections",
+            "settings",
+            "staticData",
+            "pinData",
+            "nodeGroups",
+            "projectId",
+            "parentFolderId",
         ];
         assert_eq!(WORKFLOW_KEYS, expected);
         assert_eq!(WORKFLOW_KEYS.len(), 9);
