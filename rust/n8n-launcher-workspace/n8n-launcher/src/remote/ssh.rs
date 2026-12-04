@@ -262,14 +262,18 @@ mod tests {
         assert!(!valid_mode("abc"));
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_ssh_run_unreachable() {
-        // Port délibérément fermé : ssh_run doit renvoyer une erreur (jamais
-        // de panique), que le runner expose ou non un sshd sur le port 22.
-        let mut c = cfg();
-        c.ssh_port = 22222;
-        let res = ssh_run(&c, "echo hi");
-        assert!(res.is_err());
+        // Un faux binaire `ssh` qui échoue garantit que ssh_run renvoie une
+        // erreur, indépendamment du réseau et du comportement de ssh sur le
+        // runner (un port fermé sur localhost n'est pas fiable, notamment
+        // sur macOS-latest).
+        with_fake_ssh_failing(|_tmp| {
+            let c = cfg();
+            let res = ssh_run(&c, "echo hi");
+            assert!(res.is_err());
+        });
     }
 
     #[test]
@@ -330,14 +334,17 @@ mod tests {
         assert!(write_remote_file(&c, "", "content").is_err());
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_write_remote_file_auto_small_content_fails_on_ssh() {
-        // Petit contenu : passe par write_remote_file -> ssh_run. Port fermé
-        // pour que l'échec soit déterministe, indépendamment du runner.
-        let mut c = cfg();
-        c.ssh_port = 22222;
-        let res = write_remote_file_auto(&c, "/tmp/test", "small");
-        assert!(res.is_err());
+        // Petit contenu : passe par write_remote_file -> ssh_run. Un faux ssh
+        // qui échoue rend l'erreur déterministe sur tout runner, indépendamment
+        // du port réseau choisi.
+        with_fake_ssh_failing(|_tmp| {
+            let c = cfg();
+            let res = write_remote_file_auto(&c, "/tmp/test", "small");
+            assert!(res.is_err());
+        });
     }
 
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -372,6 +379,46 @@ mod tests {
 
         let prev = std::env::var("PATH").unwrap_or_default();
         // `;` sur Windows, `:` ailleurs.
+        let sep = if cfg!(target_os = "windows") {
+            ";"
+        } else {
+            ":"
+        };
+        let new_path = format!("{}{}{}", bin.display(), sep, prev);
+        unsafe { std::env::set_var("PATH", &new_path) };
+        f(tmp.path());
+        unsafe { std::env::set_var("PATH", &prev) };
+    }
+
+    /// Faux binaire `ssh` qui échoue (code de sortie 1), pour tester la gestion
+    /// d'erreur de `ssh_run` de manière déterministe, indépendamment du runner
+    /// et du réseau (un port fermé sur localhost se comporte différemment selon
+    /// l'OS, notamment sur macOS-latest).
+    fn with_fake_ssh_failing<F>(f: F)
+    where
+        F: FnOnce(&std::path::Path),
+    {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+
+        let ssh = bin.join("ssh");
+        std::fs::write(&ssh, "#!/bin/sh\ncat > /dev/null\nexit 1\n").unwrap();
+        let scp = bin.join("scp");
+        std::fs::write(&scp, "#!/bin/sh\nexit 1\n").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for p in [&ssh, &scp] {
+                let mut perms = std::fs::metadata(p).unwrap().permissions();
+                perms.set_mode(0o755);
+                std::fs::set_permissions(p, perms).unwrap();
+            }
+        }
+
+        let prev = std::env::var("PATH").unwrap_or_default();
         let sep = if cfg!(target_os = "windows") {
             ";"
         } else {
