@@ -359,12 +359,12 @@ fn restrict_db_files(path: &Path) -> Result<(), ConfigError> {
     Ok(())
 }
 
-fn restrict_file(path: &Path) -> Result<(), ConfigError> {
+fn restrict_file(_path: &Path) -> Result<(), ConfigError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let perms = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(path, perms).map_err(ConfigError::Io)?;
+        std::fs::set_permissions(_path, perms).map_err(ConfigError::Io)?;
     }
     Ok(())
 }
@@ -627,7 +627,7 @@ mod tests {
     #[test]
     fn test_save_restricts_preexisting_sidecars() {
         let tmpdir = tempfile::tempdir().unwrap();
-        let db = db_path(&tmpdir);
+        let _db = db_path(&tmpdir);
 
         let store = test_config_store(tmpdir.path());
         let config = AppConfig::new(
@@ -639,18 +639,18 @@ mod tests {
 
         // Simule un -wal / -shm laissé par SQLite avec des droits trop larges.
         #[cfg(unix)]
-        create_permissive_sidecars(&db);
+        create_permissive_sidecars(&_db);
 
         // Un second save() doit restreindre les sidecars créés au commit.
         store.save(&config).unwrap();
         #[cfg(unix)]
-        assert_db_files_0600(&db);
+        assert_db_files_0600(&_db);
     }
 
     #[test]
     fn test_mutate_restricts_preexisting_sidecars() {
         let tmpdir = tempfile::tempdir().unwrap();
-        let db = db_path(&tmpdir);
+        let _db = db_path(&tmpdir);
 
         let store = test_config_store(tmpdir.path());
         let config = AppConfig::new(
@@ -661,7 +661,7 @@ mod tests {
         store.save(&config).unwrap();
 
         #[cfg(unix)]
-        create_permissive_sidecars(&db);
+        create_permissive_sidecars(&_db);
 
         let workspace = Workspace::new(
             "ws-1".to_string(),
@@ -674,7 +674,7 @@ mod tests {
             .mutate(|config| config.workspaces.push(workspace))
             .unwrap();
         #[cfg(unix)]
-        assert_db_files_0600(&db);
+        assert_db_files_0600(&_db);
     }
 
     #[test]

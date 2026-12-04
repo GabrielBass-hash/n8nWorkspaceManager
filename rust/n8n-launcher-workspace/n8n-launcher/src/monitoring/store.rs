@@ -397,21 +397,21 @@ fn _row_to_event(row: &rusqlite::Row<'_>) -> Result<Event, rusqlite::Error> {
 }
 
 /// Crée un répertoire privé et resserre ses droits sur POSIX.
-fn _restrict_dir(path: &std::path::Path) -> Result<(), StoreError> {
+fn _restrict_dir(_path: &std::path::Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }
 
 /// Resserre les droits d'un fichier de monitoring sur POSIX.
-fn _restrict_file(path: &std::path::Path) -> Result<(), StoreError> {
+fn _restrict_file(_path: &std::path::Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
 }

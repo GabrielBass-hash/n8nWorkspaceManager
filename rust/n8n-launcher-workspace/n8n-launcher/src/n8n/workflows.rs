@@ -660,11 +660,9 @@ mod tests {
     // assertions. Un seul mock suffit pour simuler une instance n8n distante.
     // =========================================================================
 
-    /// Requête HTTP capturée (méthode, chemin, corps JSON).
+    /// Requête HTTP capturée (corps JSON du POST).
     #[derive(Clone, Debug)]
     struct CapturedRequest {
-        method: String,
-        path: String,
         body: Value,
     }
 
@@ -675,7 +673,7 @@ mod tests {
         port: u16,
         workflows: Arc<Mutex<HashMap<String, Value>>>,
         posts: Arc<Mutex<Vec<CapturedRequest>>>,
-        next_id: Arc<AtomicU64>,
+        _next_id: Arc<AtomicU64>,
     }
 
     impl StatefulMockN8n {
@@ -746,7 +744,7 @@ mod tests {
                 port,
                 workflows,
                 posts,
-                next_id,
+                _next_id: next_id,
             })
         }
 
@@ -832,9 +830,7 @@ mod tests {
             "POST" if path == "/workflows" => {
                 let payload: Value = serde_json::from_str(body).unwrap_or(Value::Null);
                 // Capture du corps pour assertions (même en cas d'erreur).
-                let _ = posts.lock().unwrap().push(CapturedRequest {
-                    method: "POST".to_string(),
-                    path: path.to_string(),
+                posts.lock().unwrap().push(CapturedRequest {
                     body: payload.clone(),
                 });
 

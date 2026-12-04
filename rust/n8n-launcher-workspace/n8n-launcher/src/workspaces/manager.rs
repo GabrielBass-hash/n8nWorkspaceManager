@@ -21,7 +21,7 @@ mod tests {
     use crate::core::models::{AppConfig, DbConfig, DbMode, Workspace, WorkspaceState};
     use std::collections::HashMap;
     use std::io::{Read, Write};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -96,10 +96,6 @@ mod tests {
             }
         }
 
-        fn url(&self) -> String {
-            format!("http://127.0.0.1:{}", self.port)
-        }
-
         fn port(&self) -> u16 {
             self.port
         }
@@ -115,14 +111,14 @@ mod tests {
     fn add_running_workspace_with_key(
         manager: &WorkspaceManager,
         name: &str,
-        workflows_dir: &PathBuf,
+        workflows_dir: &Path,
         port: u16,
         api_key: &str,
     ) -> String {
         let mut ws = Workspace::new(
             "ws-integration".to_string(),
             name.to_string(),
-            workflows_dir.clone(),
+            workflows_dir.to_path_buf(),
             port,
             DbConfig::new(DbMode::NONE),
         );

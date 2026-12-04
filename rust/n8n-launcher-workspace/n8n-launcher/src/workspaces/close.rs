@@ -170,8 +170,10 @@ mod tests {
     use super::*;
     use crate::core::models::{DbConfig, DbMode, Workspace, WorkspaceState};
     use std::collections::HashMap;
+    #[cfg(unix)]
     use std::fs::Permissions;
     use std::io::{Read, Write};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -244,10 +246,6 @@ mod tests {
                 _stop: stop,
                 port,
             }
-        }
-
-        fn url(&self) -> String {
-            format!("http://127.0.0.1:{}", self.port)
         }
 
         fn port(&self) -> u16 {
@@ -323,6 +321,7 @@ mod tests {
         assert!(!progress.lock().unwrap().is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn test_close_sequence_running_workspace_exports_then_stops() {
         // Instance n8n distante avec un workflow.
@@ -352,6 +351,7 @@ exit 0
 "#,
         )
         .unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&docker_sh, Permissions::from_mode(0o755)).unwrap();
 
         let docker = crate::docker::manager::DockerManager::new(docker_sh.to_str().unwrap());

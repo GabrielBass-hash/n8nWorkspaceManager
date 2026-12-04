@@ -375,15 +375,18 @@ pub fn resolve_docker_command() -> String {
         }
         return "docker.exe".to_string();
     }
-    if let Ok(path) = std::env::var("PATH") {
-        for dir in path.split(':') {
-            let candidate = format!("{}/docker", dir);
-            if std::path::Path::new(&candidate).is_file() {
-                return candidate;
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(path) = std::env::var("PATH") {
+            for dir in path.split(':') {
+                let candidate = format!("{}/docker", dir);
+                if std::path::Path::new(&candidate).is_file() {
+                    return candidate;
+                }
             }
         }
+        "docker".to_string()
     }
-    "docker".to_string()
 }
 
 // silence unused import warning for Workspace

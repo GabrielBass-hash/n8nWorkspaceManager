@@ -854,8 +854,10 @@ mod tests {
 
     #[test]
     fn test_create_open_opens_modal_and_clears_name() {
-        let mut state = State::default();
-        state.edit_name = "ancien nom".to_string();
+        let mut state = State {
+            edit_name: "ancien nom".to_string(),
+            ..Default::default()
+        };
         update(&mut state, &WorkspaceMessage::CreateOpen);
         assert!(state.create_open);
         assert_eq!(state.edit_name, "");
@@ -871,9 +873,11 @@ mod tests {
 
     #[test]
     fn test_create_cancel_closes_modal() {
-        let mut state = State::default();
-        state.create_open = true;
-        state.edit_name = "un nom".to_string();
+        let mut state = State {
+            create_open: true,
+            edit_name: "un nom".to_string(),
+            ..Default::default()
+        };
         update(&mut state, &WorkspaceMessage::CreateCancel);
         assert!(!state.create_open);
         assert_eq!(state.edit_name, "");
