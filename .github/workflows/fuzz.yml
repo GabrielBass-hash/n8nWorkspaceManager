@@ -18,7 +18,7 @@ jobs:
         target: [redaction, exports, container_labels]
     defaults:
       run:
-        working-directory: rust/n8n-launcher-workspace
+        working-directory: rust/n8n-launcher-workspace/fuzz
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

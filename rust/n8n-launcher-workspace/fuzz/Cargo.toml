@@ -13,7 +13,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-n8n-launcher = { path = ".." }
+n8n-launcher = { path = "../n8n-launcher" }
 serde_json = "1"
 
 [[bin]]
