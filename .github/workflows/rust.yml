@@ -162,4 +162,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: n8n-launcher-${{ matrix.os }}
-          path: ${{ env.WORKSPACE_DIR }}/dist/n8n-launcher${{ matrix.os == 'Windows' ? '.exe' : '' }}
+          path: "${{ env.WORKSPACE_DIR }}/dist/n8n-launcher${{ matrix.os == 'Windows' ? '.exe' : '' }}"
