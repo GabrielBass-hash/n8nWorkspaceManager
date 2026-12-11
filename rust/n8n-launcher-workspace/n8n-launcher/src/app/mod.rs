@@ -59,6 +59,16 @@ pub fn run_gui(
     let _ = manager.reconcile_all();
     let docker = manager.docker();
 
+    // Copies dédiées aux fixtures de vérification visuelle (`dev-mcp`) : elles
+    // construisent un état de départ connu sans toucher à la config réelle.
+    #[cfg(feature = "dev-mcp")]
+    let fixtures = (
+        store.clone(),
+        manager.clone(),
+        docker.clone(),
+        monitor.clone(),
+    );
+
     let app = iced::application(
         move || {
             let state = LauncherState::new(
@@ -82,16 +92,77 @@ pub fn run_gui(
         // `run_with_state` is the `ICED_MCP`-gated entry point of the bridge:
         // the attach only happens when the env var asks for it (see
         // `iced_mcp::enabled`), otherwise the plain iced app runs.
-        iced_mcp::run_with_state(app, |s| {
+        //
+        // Les fixtures donnent un état de départ connu pour les vérifications
+        // visuelles (`scripts/dev-visual.sh`), sans dépendre de ce qui a été
+        // fait avant : grille vide, cartes de démo, carte occupée, filtre actif.
+        let (fixture_store, fixture_manager, fixture_docker, fixture_monitor) = fixtures;
+        /// Fabrique d'état neuf pour les fixtures (une par chargement).
+        type NewState = Arc<dyn Fn() -> LauncherState + Send + Sync>;
+        let new_state: NewState = Arc::new(move || {
+            LauncherState::new(
+                fixture_store.clone(),
+                fixture_manager.clone(),
+                fixture_docker.clone(),
+                fixture_monitor.clone(),
+            )
+        });
+        let describe = |s: &LauncherState| {
             format!(
-                "screen={:?} workspaces={} busy={} notice={}",
+                "screen={:?} workspaces={} busy={} notice={} filtre={:?} recherche={:?}",
                 s.screen,
                 s.workspaces.len(),
                 s.workspaces_screen.busy.len(),
-                s.notice.is_some()
+                s.notice.is_some(),
+                s.workspaces_screen.filter,
+                s.workspaces_screen.search
             )
-        })
-        .map_err(|e| anyhow::anyhow!("iced run failed: {e}"))
+        };
+
+        let vides = new_state.clone();
+        let demo = new_state.clone();
+        let occupee = new_state.clone();
+        let filtree = new_state.clone();
+
+        iced_mcp::attach(app)
+            .state(describe)
+            .fixture(
+                "workspaces-vides",
+                "Grille vide : aucun workspace affiché (fond vide à double-cliquer).",
+                move |_args| {
+                    let mut state = vides();
+                    state.workspaces.clear();
+                    Ok(state)
+                },
+            )
+            .fixture(
+                "cartes-demo",
+                "Cartes telles que semées par scripts/dev-visual.sh (workspaces arrêtés).",
+                move |_args| Ok(demo()),
+            )
+            .fixture(
+                "carte-occupee",
+                "Première carte en cours d'opération : son double-clic doit être inerte.",
+                move |_args| {
+                    let mut state = occupee();
+                    if let Some(ws) = state.workspaces.first() {
+                        state.workspaces_screen.busy.insert(ws.id.clone());
+                    }
+                    Ok(state)
+                },
+            )
+            .fixture(
+                "filtre-en-marche",
+                "Filtre « En marche » actif et recherche non vide : la création doit tout remettre à zéro.",
+                move |_args| {
+                    let mut state = filtree();
+                    state.workspaces_screen.filter = Some(WorkspaceState::RUNNING);
+                    state.workspaces_screen.search = "zzz".to_string();
+                    Ok(state)
+                },
+            )
+            .run()
+            .map_err(|e| anyhow::anyhow!("iced run failed: {e}"))
     }
     #[cfg(not(feature = "dev-mcp"))]
     app.run()
@@ -141,8 +212,6 @@ pub struct LauncherState {
     pub notice: Option<Notice>,
     /// Fenêtre.
     pub window_id: Option<iced::window::Id>,
-    /// Instant du dernier clic souris (détection double-clic sur l'espace vide).
-    pub last_click: Option<Instant>,
     /// Processus navigateur en mode app par workspace, pour détecter la
     /// fermeture de la fenêtre n8n (clic sur la croix).
     pub browser_children: HashMap<String, tokio::process::Child>,
@@ -171,7 +240,6 @@ impl Default for LauncherState {
             settings: screens::settings::State::default(),
             notice: None,
             window_id: None,
-            last_click: None,
             browser_children: HashMap::new(),
             git_statuses: HashMap::new(),
             token_present: false,
@@ -333,8 +401,6 @@ pub enum Message {
     GitHubCliLoginFinished(Result<(), String>),
     /// Vérifier si l'accès GitHub est devenu disponible (polling gh).
     CheckGitHubAccess,
-    /// Clic souris (détection double-clic sur l'espace vide des workspaces).
-    MousePressed,
     /// Mises à jour vérifiées.
     UpdatesChecked(Result<(String, bool), String>),
 }
@@ -456,24 +522,6 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             }
             _ => {}
         },
-        Message::MousePressed => {
-            // Double-clic dans l'espace vide de l'écran Workspaces : création directe
-            // avec le sample name « Nouveau workspace » (ou « Nouveau workspace 2 »,
-            // etc. si le nom est déjà pris). Un clic sur une carte réinitialise
-            // `last_click`, donc seul un double-clic sur le fond vide déclenche.
-            if state.screen == Screen::Workspaces {
-                let now = Instant::now();
-                if let Some(last) = state.last_click
-                    && now.duration_since(last) <= Duration::from_millis(300)
-                {
-                    state.last_click = None;
-                    let name = sample_workspace_name(&state.workspaces);
-                    state.workspaces_screen.edit_name = name.clone();
-                    return submit_create(state);
-                }
-                state.last_click = Some(now);
-            }
-        }
         Message::TokenSaved(result) => match result {
             Ok(cleared) => {
                 state.settings.token_input.clear();
@@ -634,7 +682,6 @@ fn sample_workspace_name(workspaces: &[Workspace]) -> String {
 fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::Task<Message> {
     match msg.clone() {
         WorkspaceMessage::Rename(id) => {
-            state.last_click = None; // clic sur le nom, pas sur le vide
             // Pré-remplit l'éditeur avec le nom courant avant l'édition inline.
             if let Some(ws) = state.workspaces.iter().find(|w| w.id == id) {
                 state.workspaces_screen.edit_name = ws.name.clone();
@@ -642,7 +689,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
         WorkspaceMessage::SubmitRename => {
-            state.last_click = None;
             if let Some(id) = state.workspaces_screen.renaming.take() {
                 let new_name = state.workspaces_screen.edit_name.trim().to_string();
                 state.workspaces_screen.edit_name.clear();
@@ -660,7 +706,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             });
         }
         WorkspaceMessage::RequestDelete(_id) => {
-            state.last_click = None; // clic sur la poubelle, pas sur le vide
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
         WorkspaceMessage::UndoWorkspaceOp => {
@@ -674,7 +719,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             return iced::Task::none();
         }
         WorkspaceMessage::ConfigureGitHubAccess => {
-            state.last_click = None;
             // `gh` CLI disponible → device flow web (code copié dans le
             // presse-papiers, navigateur ouvert, aucun terminal requis). Sinon,
             // page GitHub « créer un token » pré-remplie.
@@ -739,7 +783,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             });
         }
         WorkspaceMessage::SubmitInlineGitConfig { id, repo_name } => {
-            state.last_click = None;
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
             state.workspaces_screen.busy.insert(id.clone());
             return workspace_op(state, id, "Initialisation Git", move |manager, id| {
@@ -791,7 +834,6 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             });
         }
         WorkspaceMessage::ResetGit(_id) => {
-            state.last_click = None;
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
         WorkspaceMessage::CancelGitReset => {
@@ -803,10 +845,40 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                 manager.reset_git(id).map_err(WorkspaceOpError::Other)
             });
         }
+        WorkspaceMessage::CreateWorkspace => {
+            // Double-clic sur le fond vide : création directe avec le sample
+            // name (« Nouveau workspace », puis « Nouveau workspace 2 », …).
+            // Aucune zone n'émet ce message depuis les cartes : elles
+            // consomment leurs appuis (`ConsumePress`).
+            if state.screen != Screen::Workspaces {
+                return iced::Task::none();
+            }
+            // La nouvelle carte doit être visible : sinon un filtre ou une
+            // recherche active donnerait l'impression que rien ne s'est passé.
+            state.workspaces_screen.filter = None;
+            state.workspaces_screen.search.clear();
+            state.workspaces_screen.edit_name = sample_workspace_name(&state.workspaces);
+            return submit_create(state);
+        }
+        WorkspaceMessage::OpenWorkspace(id) => {
+            // Double-clic sur une carte : ouvre le workspace (démarre s'il est
+            // arrêté, puis ouvre n8n). `busy` neutralise les double-clics
+            // suivants le temps de l'ouverture (la carte n'affiche alors plus
+            // de zone double-cliquable).
+            if state.screen != Screen::Workspaces || state.workspaces_screen.busy.contains(&id) {
+                return iced::Task::none();
+            }
+            state.workspaces_screen.busy.insert(id.clone());
+            return open_workspace(state, id);
+        }
         WorkspaceMessage::Action(action, id) => {
-            state.last_click = None;
             match action {
-                WorkspaceAction::Open => return open_workspace(state, id.clone()),
+                WorkspaceAction::Open => {
+                    // Même garde que le double-clic de carte : une seule
+                    // ouverture en vol par workspace.
+                    state.workspaces_screen.busy.insert(id.clone());
+                    return open_workspace(state, id.clone());
+                }
                 WorkspaceAction::Start => {
                     state.workspaces_screen.busy.insert(id.clone());
                     return workspace_op(state, id, "Démarrage", |manager, id| {
@@ -860,9 +932,6 @@ pub fn subscription(state: &LauncherState) -> iced::Subscription<Message> {
         iced::event::listen_with(|event, _status, _cache| match event {
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. }) => {
                 Some(Message::KeyPressed(key))
-            }
-            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
-                Some(Message::MousePressed)
             }
             _ => None,
         }),
@@ -1125,65 +1194,121 @@ mod tests {
         assert_eq!(result, tmp.path().join("workspace-2"));
     }
 
-    // --- Double-clic sur l'espace vide : création directe -------------------
+    // --- Double-clic sur le fond vide / sur une carte -----------------------
 
+    /// Le fond vide crée directement un workspace avec le sample name, sans
+    /// modale ni renommage préalable.
     #[test]
-    fn test_mouse_pressed_single_click_records_time() {
-        let mut state = LauncherState::default();
-        state.screen = Screen::Workspaces;
-        let _ = update(&mut state, Message::MousePressed);
-        assert!(state.last_click.is_some());
-        assert_eq!(state.workspaces_screen.edit_name, "");
-    }
-
-    #[test]
-    fn test_mouse_pressed_double_click_creates_workspace() {
-        let mut state = LauncherState::default();
-        state.screen = Screen::Workspaces;
-        // Simuler un premier clic récent (< 300 ms)
-        state.last_click = Some(Instant::now());
-        let _ = update(&mut state, Message::MousePressed);
-        // Création directe : sample name rempli, last_click effacé, pas de modale
+    fn test_create_workspace_uses_sample_name() {
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::CreateWorkspace),
+        );
         assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace");
-        assert!(state.last_click.is_none());
     }
 
+    /// Plusieurs créations successives ne se marchent pas dessus : le sample
+    /// name est dédupliqué contre les workspaces existants.
     #[test]
-    fn test_mouse_pressed_double_click_dedup_name() {
-        let mut state = LauncherState::default();
-        state.screen = Screen::Workspaces;
+    fn test_create_workspace_dedups_name() {
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
         state.workspaces.push(Workspace {
             name: "Nouveau workspace".to_string(),
             ..Default::default()
         });
-        state.last_click = Some(Instant::now());
-        let _ = update(&mut state, Message::MousePressed);
-        assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace 2");
-        assert!(state.last_click.is_none());
-    }
-
-    #[test]
-    fn test_mouse_pressed_ignored_on_other_screen() {
-        let mut state = LauncherState::default();
-        state.screen = Screen::Settings;
-        state.last_click = Some(Instant::now());
-        let _ = update(&mut state, Message::MousePressed);
-        assert_eq!(state.workspaces_screen.edit_name, "");
-        assert!(state.last_click.is_some());
-    }
-
-    #[test]
-    fn test_mouse_pressed_card_click_clears_last_click() {
-        let mut state = LauncherState::default();
-        state.screen = Screen::Workspaces;
-        state.last_click = Some(Instant::now());
-        // Un clic sur une carte (Rename) réinitialise last_click :
-        // aucun double-clic fantôme ne peut suivre.
         let _ = update(
             &mut state,
-            Message::Workspaces(WorkspaceMessage::Rename("ws-1".to_string())),
+            Message::Workspaces(WorkspaceMessage::CreateWorkspace),
         );
-        assert!(state.last_click.is_none());
+        assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace 2");
+    }
+
+    /// Créer depuis le fond vide remet le filtre sur « Tous » et vide la
+    /// recherche : la nouvelle carte doit être visible immédiatement.
+    #[test]
+    fn test_create_workspace_resets_filter_and_search() {
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
+        state.workspaces_screen.filter = Some(WorkspaceState::RUNNING);
+        state.workspaces_screen.search = "zzz".to_string();
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::CreateWorkspace),
+        );
+        assert_eq!(state.workspaces_screen.filter, None);
+        assert_eq!(state.workspaces_screen.search, "");
+    }
+
+    /// Le message de création n'existe que sur l'écran Workspaces : reçu
+    /// ailleurs (message périmé), il ne crée rien.
+    #[test]
+    fn test_create_workspace_ignored_on_other_screen() {
+        let mut state = LauncherState {
+            screen: Screen::Settings,
+            ..Default::default()
+        };
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::CreateWorkspace),
+        );
+        assert_eq!(state.workspaces_screen.edit_name, "");
+    }
+
+    /// Le double-clic sur une carte ouvre le workspace : la carte passe en
+    /// « opération en cours », ce qui neutralise les double-clics suivants.
+    #[test]
+    fn test_open_workspace_marks_busy() {
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::OpenWorkspace("ws-1".to_string())),
+        );
+        assert!(state.workspaces_screen.busy.contains("ws-1"));
+    }
+
+    /// Le bouton « Ouvrir » suit la même garde que le double-clic de carte.
+    #[test]
+    fn test_action_open_marks_busy() {
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::Action(
+                WorkspaceAction::Open,
+                "ws-1".to_string(),
+            )),
+        );
+        assert!(state.workspaces_screen.busy.contains("ws-1"));
+    }
+
+    /// Un appui consommé par une carte ne modifie rien : il ne crée pas de
+    /// workspace et n'ouvre rien.
+    #[test]
+    fn test_consume_press_is_noop() {
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::ConsumePress),
+        );
+        assert_eq!(state.workspaces_screen.edit_name, "");
+        assert!(state.workspaces_screen.busy.is_empty());
     }
 
     #[test]
@@ -1214,8 +1339,10 @@ mod tests {
     fn test_rename_on_name_prepares_inline_editing() {
         // Cliquer sur le nom d'une workspace prépare l'édition inline (renommage)
         // sans ouvrir de page de détail.
-        let mut state = LauncherState::default();
-        state.screen = Screen::Workspaces;
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
         state.workspaces.push(Workspace {
             id: "ws-1".to_string(),
             name: "Mon workspace".to_string(),

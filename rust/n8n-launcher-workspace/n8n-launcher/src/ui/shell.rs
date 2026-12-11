@@ -3,7 +3,7 @@
 //! Pure présentation ; aucune logique métier. Les écrans vivent dans
 //! `screens`, les règles dans `workspaces::status`.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text};
+use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, text};
 use iced::{Element, Length};
 
 use crate::app::{LauncherState, Message, status_line};
@@ -102,6 +102,20 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
     )
     .id(crate::ui::ids::wid(crate::ui::ids::CONTENT_SCROLL))
     .height(Length::Fill);
+
+    // Fond vide de l'écran Workspaces : un double-clic (même endroit, < 300 ms)
+    // crée directement un workspace. La zone est le viewport du contenu —
+    // en-tête et pied de page exclus. Les cartes et la barre de filtres
+    // consomment leurs appuis (`MouseArea`), donc un double-clic dans une carte
+    // n'atteint jamais cette zone.
+    if state.screen == Screen::Workspaces {
+        return mouse_area(base)
+            .on_double_click(Message::Workspaces(
+                screens::workspaces::WorkspaceMessage::CreateWorkspace,
+            ))
+            .into();
+    }
+
     base.into()
 }
 

@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Element, Length};
 
 use crate::app::Message;
@@ -96,6 +96,15 @@ pub enum WorkspaceMessage {
     ConfirmGitReset(String),
     /// Annuler la confirmation de réinitialisation Git.
     CancelGitReset,
+    /// Double-clic sur le fond vide du contenu : créer directement un
+    /// workspace avec le sample name (« Nouveau workspace », dédupliqué).
+    CreateWorkspace,
+    /// Double-clic sur une carte : ouvrir le workspace (démarre s'il est
+    /// arrêté, puis ouvre n8n). `WorkspaceAction::Open` est résolu par `app`.
+    OpenWorkspace(String),
+    /// Appui consommé par une zone opaque (carte, barre de filtres) : il ne
+    /// doit jamais être interprété comme un clic sur le fond vide.
+    ConsumePress,
 }
 
 /// Applique un message local (les effets longs sont gérés par `app`).
@@ -140,6 +149,10 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
         WorkspaceMessage::CancelGitReset => {
             state.reset_confirm_id = None;
         }
+        // Routés par `app` (création / ouverture) ; aucun effet local.
+        WorkspaceMessage::CreateWorkspace | WorkspaceMessage::OpenWorkspace(_) => {}
+        // Zone opaque : rien à faire, l'appui est simplement consommé côté vue.
+        WorkspaceMessage::ConsumePress => {}
     }
 }
 
@@ -237,7 +250,10 @@ pub fn view<'a>(
             .style(components::button::filter_style(active));
         filters = filters.push(container(btn).id(*filter_id));
     }
-    page = page.push(filters);
+    // La barre recherche/filtres est opaque : ses interstices ne sont pas du
+    // « fond vide » et ne doivent donc pas créer de workspace.
+    page = page
+        .push(mouse_area(filters).on_press(Message::Workspaces(WorkspaceMessage::ConsumePress)));
 
     // Grille responsive.
     let visible = visible_workspaces(state, workspaces);
@@ -311,6 +327,10 @@ fn grid<'a>(
 }
 
 /// Carte workspace. Le nom est cliquable pour le renommer en ligne.
+///
+/// Toute carte est **opaque aux appuis** : un clic (même un double-clic rapide)
+/// dans la carte n'atteint jamais le fond vide et ne peut donc pas créer de
+/// workspace. Le double-clic sur la carte, lui, ouvre le workspace.
 fn card_view<'a>(
     state: &'a State,
     ws: &'a Workspace,
@@ -318,10 +338,36 @@ fn card_view<'a>(
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
     token_present: bool,
 ) -> Element<'a, Message> {
-    if flipped.contains(&ws.id) {
-        return card_view_back(state, ws, git_statuses, token_present);
+    let face = if flipped.contains(&ws.id) {
+        card_view_back(state, ws, git_statuses, token_present)
+    } else {
+        card_view_front(state, ws)
+    };
+    card_shell(state, ws, face)
+}
+
+/// Enveloppe une carte dans sa zone de clic : appui consommé, double-clic
+/// « ouvrir » quand la carte est dans son état normal (ni occupée, ni en
+/// attente de confirmation inline).
+fn card_shell<'a>(
+    state: &State,
+    ws: &Workspace,
+    face: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let normal = !state.busy.contains(&ws.id)
+        && state.pending_delete.as_deref() != Some(ws.id.as_str())
+        && state.reset_confirm_id.as_deref() != Some(ws.id.as_str());
+
+    let area = mouse_area(face).on_press(Message::Workspaces(WorkspaceMessage::ConsumePress));
+
+    if normal {
+        area.on_double_click(Message::Workspaces(WorkspaceMessage::OpenWorkspace(
+            ws.id.clone(),
+        )))
+        .into()
+    } else {
+        area.into()
     }
-    card_view_front(state, ws)
 }
 
 /// Carte face avant : nom, pastille, méta, CTA primaire, icônes secondaires.
