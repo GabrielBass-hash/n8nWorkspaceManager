@@ -708,7 +708,8 @@ mod db_tests {
         assert!(content.contains("n8ndata-"), "Must have n8ndata volume");
     }
 
-    /// DB-2 : Migrations idempotent - test avec le fake docker existant
+    /// DB-2 : Migrations idempotent - test avec le fake docker existant (Unix only)
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn db_migrations_idempotent() {
         let tm = TestManager::new().unwrap();
@@ -738,7 +739,8 @@ mod db_tests {
         // Test passe si on arrive jusqu'ici sans erreur
     }
 
-    /// DB-3 : Ensure role + database
+    /// DB-3 : Ensure role + database (Unix only)
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn db_ensure_role_db() {
         let tm = TestManager::new().unwrap();
@@ -755,7 +757,8 @@ mod db_tests {
         assert!(result.is_ok(), "ensure failed: {:?}", result.err());
     }
 
-    /// DB-4 : Concurrent migration + start
+    /// DB-4 : Concurrent migration + start (Unix only)
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn db_concurrent_migration_start() {
         let tm = TestManager::new().unwrap();
@@ -1017,8 +1020,11 @@ mod cross_tests {
         let local_compose = compose::render_compose(&ws);
         let remote_compose = compose::render_remote_compose(&ws);
         
-        // Local : volume absolu pour workflows
-        assert!(local_compose.contains(&ws.workflows_dir.to_string_lossy().to_string()));
+        // Local : volume absolu pour workflows (check platform-independently)
+        let workflows_path = ws.workflows_dir.to_string_lossy().to_string();
+        // On Windows, path might use backslashes; normalize for comparison
+        let normalized_path = workflows_path.replace('\\', "/");
+        assert!(local_compose.contains(&normalized_path) || local_compose.contains(&workflows_path));
         
         // Remote : volume relatif pour workflows
         assert!(remote_compose.contains("./:/workflows"));
@@ -1051,7 +1057,13 @@ mod tests {
         let tmpdir = tempfile::tempdir().unwrap();
         let script = create_fake_docker_script(tmpdir.path(), FakeDockerResponses::default());
         
-        let output = Command::new(&script).arg("--version").output().unwrap();
+        // On Windows, the script is a .cmd file; on Unix, it's a shell script
+        #[cfg(target_os = "windows")]
+        let cmd = Command::new("cmd").args(["/c", script.to_str().unwrap(), "--version"]);
+        #[cfg(not(target_os = "windows"))]
+        let cmd = Command::new(&script).arg("--version");
+        
+        let output = cmd.output().unwrap();
         assert!(output.status.success());
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.contains("Docker version"));

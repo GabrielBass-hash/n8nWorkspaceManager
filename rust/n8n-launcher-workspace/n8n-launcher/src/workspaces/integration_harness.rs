@@ -466,10 +466,18 @@ impl Drop for MockSshServer {
 }
 
 /// ========================================================================
-/// Fake Docker script pour tests sans daemon
+/// Fake Docker script pour tests sans daemon (multi-platform)
 /// ========================================================================
 
 pub fn create_fake_docker_script(tmpdir: &Path, responses: FakeDockerResponses) -> PathBuf {
+    if cfg!(target_os = "windows") {
+        create_fake_docker_script_windows(tmpdir, responses)
+    } else {
+        create_fake_docker_script_unix(tmpdir, responses)
+    }
+}
+
+fn create_fake_docker_script_unix(tmpdir: &Path, responses: FakeDockerResponses) -> PathBuf {
     let script = tmpdir.join("docker");
     let mut content = String::from(r##"#!/bin/sh
 # Fake docker for testing
@@ -563,6 +571,98 @@ exit 1
     script
 }
 
+fn create_fake_docker_script_windows(tmpdir: &Path, responses: FakeDockerResponses) -> PathBuf {
+    let script = tmpdir.join("docker.cmd");
+    let mut content = String::from(r#"@echo off
+REM Fake docker for testing (Windows)
+
+if "%~1"=="--version" (
+    echo Docker version 20.10.0 (fake)
+    exit /b 0
+)
+if "%~1"=="info" (
+    exit /b 0
+)
+if "%~1"=="compose" (
+    shift
+    set compose_file=
+    set project=
+    set format=
+    :parse_loop
+    if "%~1"=="" goto :run_subcmd
+    if "%~1"=="-f" (
+        set compose_file=%~2
+        shift
+        shift
+        goto :parse_loop
+    )
+    if "%~1"=="-p" (
+        set project=%~2
+        shift
+        shift
+        goto :parse_loop
+    )
+    if "%~1"=="--format" (
+        set format=%~2
+        shift
+        shift
+        goto :parse_loop
+    )
+    goto :parse_loop
+    :run_subcmd
+    set subcmd=%~1
+    if "%subcmd%"=="ps" (
+        if "%format%"=="json" (
+            echo {"Service":"n8n","State":"running"}
+            echo {"Service":"db","State":"running"}
+        )
+        exit /b 0
+    )
+    if "%subcmd%"=="config" (
+        exit /b 0
+    )
+    if "%subcmd%"=="up" (
+        exit /b 0
+    )
+    if "%subcmd%"=="down" (
+        exit /b 0
+    )
+    if "%subcmd%"=="exec" (
+        REM Read stdin (SQL) and discard
+        for /f "delims=" %%a in ('more') do REM
+        echo "%~*" | find "schema_migrations" >nul && (
+            echo filename
+            echo 001_init.sql
+            exit /b 0
+        )
+        echo "%~*" | find "CREATE TABLE" >nul && exit /b 0
+        echo "%~*" | find "CREATE ROLE" >nul && exit /b 0
+        echo "%~*" | find "CREATE DATABASE" >nul && exit /b 0
+        exit /b 0
+    )
+    exit /b 1
+)
+if "%~1"=="ps" (
+    if "%~2"=="--format" if "%~3"=="json" (
+        echo {"Labels":{"com.docker.compose.project":"n8n-ws-test","com.docker.compose.service":"n8n"},"State":"running"}
+        echo {"Labels":{"com.docker.compose.project":"n8n-ws-test","com.docker.compose.service":"db"},"State":"running"}
+    )
+    exit /b 0
+)
+exit /b 1
+"#);
+
+    if !responses.ps_output.is_empty() {
+        content = content.replace(
+            r#"echo {"Service":"n8n","State":"running"}"#,
+            &format!(r#"echo {}"#, responses.ps_output)
+        );
+    }
+
+    std::fs::write(&script, content).unwrap();
+    script
+}
+
 pub struct FakeDockerResponses {
     pub ps_output: String,
     pub exec_exit_code: i32,
@@ -580,6 +680,14 @@ impl Default for FakeDockerResponses {
 /// Fake docker script avec support migrations pour tests d'idempotence
 /// Utilise un fichier d'état pour simuler l'idempotence
 pub fn create_fake_docker_script_with_migrations(tmpdir: &Path, migrations_applied: bool) -> PathBuf {
+    if cfg!(target_os = "windows") {
+        create_fake_docker_script_with_migrations_windows(tmpdir, migrations_applied)
+    } else {
+        create_fake_docker_script_with_migrations_unix(tmpdir, migrations_applied)
+    }
+}
+
+fn create_fake_docker_script_with_migrations_unix(tmpdir: &Path, migrations_applied: bool) -> PathBuf {
     let script = tmpdir.join("docker-migrations");
     let state_file = tmpdir.join("migration_state.txt");
     
@@ -686,6 +794,112 @@ exit 1
         std::fs::set_permissions(&script, perms).unwrap();
     }
     
+    script
+}
+
+fn create_fake_docker_script_with_migrations_windows(tmpdir: &Path, migrations_applied: bool) -> PathBuf {
+    let script = tmpdir.join("docker-migrations.cmd");
+    let state_file = tmpdir.join("migration_state.txt");
+    
+    // Initialize state file
+    if migrations_applied {
+        std::fs::write(&state_file, "applied").unwrap();
+    } else {
+        std::fs::write(&state_file, "none").unwrap();
+    }
+    
+    let state_file_str = state_file.display().to_string().replace("\\", "\\\\");
+    let mut content = String::from(r#"@echo off
+REM Fake docker for testing with migrations support (Windows)
+
+set STATE_FILE=STATE_FILE_PLACEHOLDER
+
+if "%~1"=="--version" (
+    echo Docker version 20.10.0 (fake)
+    exit /b 0
+)
+if "%~1"=="info" (
+    exit /b 0
+)
+if "%~1"=="compose" (
+    shift
+    set compose_file=
+    set project=
+    set format=
+    :parse_loop
+    if "%~1"=="" goto :run_subcmd
+    if "%~1"=="-f" (
+        set compose_file=%~2
+        shift
+        shift
+        goto :parse_loop
+    )
+    if "%~1"=="-p" (
+        set project=%~2
+        shift
+        shift
+        goto :parse_loop
+    )
+    if "%~1"=="--format" (
+        set format=%~2
+        shift
+        shift
+        goto :parse_loop
+    )
+    goto :parse_loop
+    :run_subcmd
+    set subcmd=%~1
+    if "%subcmd%"=="ps" (
+        if "%format%"=="json" (
+            echo {"Service":"n8n","State":"running"}
+            echo {"Service":"db","State":"running"}
+        )
+        exit /b 0
+    )
+    if "%subcmd%"=="config" (
+        exit /b 0
+    )
+    if "%subcmd%"=="up" (
+        exit /b 0
+    )
+    if "%subcmd%"=="down" (
+        exit /b 0
+    )
+    if "%subcmd%"=="exec" (
+        REM Read stdin (SQL) and discard
+        for /f "delims=" %%a in ('more') do REM
+        echo "%~*" | find "schema_migrations" >nul && (
+            type "STATE_FILE_PLACEHOLDER" 2>nul | find "applied" >nul && (
+                echo filename
+                echo 001_init.sql
+            ) || (
+                REM Return empty (no migrations applied)
+            )
+            exit /b 0
+        )
+        echo "%~*" | find "CREATE TABLE" >nul && (
+            echo applied > "STATE_FILE_PLACEHOLDER"
+            exit /b 0
+        )
+        echo "%~*" | find "CREATE ROLE" >nul && exit /b 0
+        echo "%~*" | find "CREATE DATABASE" >nul && exit /b 0
+        exit /b 0
+    )
+    exit /b 1
+)
+if "%~1"=="ps" (
+    if "%~2"=="--format" if "%~3"=="json" (
+        echo {"Labels":{"com.docker.compose.project":"n8n-ws-test","com.docker.compose.service":"n8n"},"State":"running"}
+        echo {"Labels":{"com.docker.compose.project":"n8n-ws-test","com.docker.compose.service":"db"},"State":"running"}
+    )
+    exit /b 0
+)
+exit /b 1
+"#);
+
+    content = content.replace("STATE_FILE_PLACEHOLDER", &state_file_str);
+
+    std::fs::write(&script, content).unwrap();
     script
 }
 
