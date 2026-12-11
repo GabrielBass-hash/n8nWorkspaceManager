@@ -55,4 +55,7 @@ unknown-git = "deny"
 # détectée fait échouer le job.
 [advisories]
 version = 2
-ignore = []
+# chrono est non maintenu (RUSTSEC-2026-0543) sans mise à jour sûre disponible.
+# Ignoré volontairement : le crate est utilisé pour la gestion de dates du
+# launcher, une migration vers jiff/time ferait l'objet d'une issue séparée.
+ignore = ["RUSTSEC-2026-0543"]
