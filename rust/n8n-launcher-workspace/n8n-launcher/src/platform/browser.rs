@@ -8,9 +8,17 @@
 //! barre d'adresse ni onglets (`--app`) avec un profil utilisateur dédié par
 //! workspace, et retourne le handle du processus pour détecter sa fermeture
 //! (clic sur la croix).
+//!
+//! Le profil est persistant dans le répertoire de configuration du launcher
+//! (`config_dir()/browser/<workspace_id>`), ce qui évite les problèmes de
+//! mmap dans `/tmp` (erreurs `puffin`) et conserve les préférences.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::core::paths;
+
+pub mod cdp;
 
 /// Ouvre *url* dans le navigateur par défaut.
 pub fn open_url(url: &str) -> Result<(), String> {
@@ -150,25 +158,70 @@ pub fn resolve_chromium_executable(system: &str) -> Option<String> {
 /// utilisateur dédié par workspace pour éviter les collisions entre
 /// instances.
 ///
+/// Le thème CSS *theme_css* est injecté via CDP (Chrome DevTools Protocol)
+/// dans chaque page chargée, assurant la cohérence visuelle avec le launcher.
+///
 /// Retourne le handle du processus (`tokio::process::Child`) pour que
 /// l'appelant puisse détecter sa fermeture (fenêtre Croix).
-pub fn open_app_mode(url: &str, profile_name: &str) -> Result<tokio::process::Child, String> {
+pub fn open_app_mode(
+    url: &str,
+    profile_name: &str,
+    theme_css: &str,
+) -> Result<tokio::process::Child, String> {
     let system = std::env::consts::OS;
-    let program = resolve_chromium_executable(system)
-        .ok_or_else(|| format!("Chromium introuvable sur {system} : installez-le pour ouvrir n8n sans barre de recherche"))?;
-    let args = app_args(url, profile_name);
-    let child = tokio::process::Command::new(&program)
-        .args(args.iter().map(|s| s.as_str()))
+    let program = resolve_chromium_executable(system).ok_or_else(|| {
+        format!(
+            "Chromium introuvable sur {system} : installez-le pour ouvrir n8n sans barre de recherche"
+        )
+    })?;
+
+    let profile_path = profile_dir(profile_name)?;
+
+    // Nettoyer le fichier DevToolsActivePort périmé d'une session précédente,
+    // sinon Chromium ne créera pas un nouveau port de debug.
+    let _ = std::fs::remove_file(profile_path.join("DevToolsActivePort"));
+
+    let mut cmd = tokio::process::Command::new(&program);
+    cmd.args(app_args(url, &profile_path));
+    if let Some(theme) = gtk_theme_for_platform() {
+        cmd.env("GTK_THEME", theme);
+    }
+
+    let child = cmd
         .spawn()
         .map_err(|e| format!("Impossible de lancer {program} en mode app : {e}"))?;
+
+    // Lancer l'injecteur CDP dans un thread dédié (bloquant, pas tokio),
+    // pour ne pas bloquer l'UI et survivre indépendamment.
+    let profile_path_owned = profile_path.clone();
+    let theme_css_owned = theme_css.to_owned();
+    std::thread::spawn(move || {
+        if let Err(e) = cdp::inject_theme(&profile_path_owned, &theme_css_owned) {
+            tracing::warn!("CDP theme injection failed: {e}");
+        }
+    });
+
     Ok(child)
 }
 
-/// Répertoire de profil utilisateur dédié à un workspace.
-fn profile_dir(profile_name: &str) -> PathBuf {
-    std::env::temp_dir()
-        .join("n8n-launcher-profiles")
-        .join(profile_name)
+/// Retourne la valeur de `GTK_THEME` à forcer sur Linux si l'utilisateur
+/// ne l'a pas déjà définie. `None` sur les autres plateformes.
+fn gtk_theme_for_platform() -> Option<String> {
+    gtk_theme_for(std::env::consts::OS, std::env::var_os("GTK_THEME").is_some())
+}
+
+/// Décision pure, isolée de l'environnement pour être testable.
+fn gtk_theme_for(system: &str, has_override: bool) -> Option<String> {
+    if system == "linux" && !has_override {
+        Some("Adwaita:dark".to_string())
+    } else {
+        None
+    }
+}
+
+/// Répertoire de profil utilisateur dédié à un workspace (persistant).
+fn profile_dir(profile_name: &str) -> Result<PathBuf, String> {
+    Ok(paths::browser_profile_dir()?.join(profile_name))
 }
 
 /// Arguments passés à Chromium en mode app.
@@ -179,13 +232,17 @@ fn profile_dir(profile_name: &str) -> PathBuf {
 /// instance avec `-n` via la commande `open`, mais cela nous prive du suivi de
 /// processus. On lance donc le binaire directement avec un profil utilisateur
 /// dédié qui force une nouvelle instance.
-pub fn app_args<'a>(url: &'a str, profile_name: &'a str) -> Vec<String> {
-    let data_dir = profile_dir(profile_name).to_string_lossy().to_string();
+pub fn app_args<'a>(url: &'a str, profile_path: &Path) -> Vec<String> {
+    let data_dir = profile_path.to_string_lossy().to_string();
     vec![
         format!("--app={url}"),
         "--user-data-dir".to_string(),
         data_dir,
         "--no-first-run".to_string(),
+        "--force-dark-mode".to_string(),
+        "--disable-component-update".to_string(),
+        "--remote-debugging-port=0".to_string(),
+        "--remote-allow-origins=*".to_string(),
     ]
 }
 
@@ -204,30 +261,45 @@ mod tests {
     }
 
     #[test]
-    fn test_app_args_contains_app_flag() {
+    fn test_app_args_contains_all_flags() {
         let url = "http://localhost:5678";
-        let args = app_args(url, "ws-1");
+        let profile = PathBuf::from("/tmp/test-profile");
+        let args = app_args(url, &profile);
         assert!(args.iter().any(|a| a.starts_with("--app=")));
-        assert!(args.iter().any(|a| a.contains(url)));
         assert!(args.iter().any(|a| a == "--user-data-dir"));
+        assert!(args.iter().any(|a| a.contains("test-profile")));
+        assert!(args.iter().any(|a| a == "--no-first-run"));
+        assert!(args.iter().any(|a| a == "--force-dark-mode"));
+        assert!(args.iter().any(|a| a == "--disable-component-update"));
+        assert!(args.iter().any(|a| a == "--remote-debugging-port=0"));
+        assert!(args.iter().any(|a| a == "--remote-allow-origins=*"));
     }
 
     #[test]
-    fn test_profile_dir_is_per_workspace() {
-        let d1 = profile_dir("ws-1");
-        let d2 = profile_dir("ws-2");
-        assert_ne!(d1, d2);
-        assert!(d1.to_string_lossy().contains("n8n-launcher-profiles"));
-        assert!(d1.to_string_lossy().contains("ws-1"));
+    fn test_profile_dir_uses_config_dir() {
+        let dir = profile_dir("ws-1").unwrap();
+        assert!(dir.to_string_lossy().contains("n8n-launcher"));
+        assert!(dir.to_string_lossy().contains("browser"));
+        assert!(dir.to_string_lossy().contains("ws-1"));
+        assert!(!dir.to_string_lossy().contains("tmp"));
     }
 
     #[test]
     fn test_app_args_contains_expected_order() {
-        let args = app_args("http://localhost:5678", "ws-x");
-        // --app=URL vient en premier, puis --user-data-dir et le chemin.
+        let url = "http://localhost:5678";
+        let profile = PathBuf::from("/tmp/ws-x");
+        let args = app_args(url, &profile);
         let app_idx = args.iter().position(|a| a.starts_with("--app=")).unwrap();
         let data_idx = args.iter().position(|a| a == "--user-data-dir").unwrap();
         assert!(app_idx < data_idx);
         assert!(data_idx < args.len() - 1);
+    }
+
+    #[test]
+    fn test_gtk_theme_only_on_linux() {
+        assert_eq!(gtk_theme_for("linux", false), Some("Adwaita:dark".to_string()));
+        assert_eq!(gtk_theme_for("linux", true), None);
+        assert_eq!(gtk_theme_for("macos", false), None);
+        assert_eq!(gtk_theme_for("windows", false), None);
     }
 }

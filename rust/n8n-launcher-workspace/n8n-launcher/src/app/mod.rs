@@ -18,6 +18,7 @@ use crate::platform::browser;
 use crate::ui::screens::{
     self, Screen, journal::JournalMessage, settings::SettingsMessage, workspaces::WorkspaceMessage,
 };
+use crate::ui::theme::browser as browser_theme;
 use crate::workspaces::errors::WorkspaceOpError;
 use crate::workspaces::manager::WorkspaceManager;
 use crate::workspaces::status::WorkspaceAction;
@@ -601,12 +602,14 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             // Après une ouverture réussie, lancer n8n en mode app
             // (sans barre d'adresse ni barre de recherche). Si Chromium est
             // indisponible, on ouvre dans le navigateur par défaut en fallback.
+            // Le thème CSS est injecté via CDP pour cohérence visuelle launcher ↔ n8n.
             if verb == "Ouverture"
                 && result.is_ok()
                 && let Some(ws) = state.workspaces.iter().find(|w| w.id == id)
             {
                 let url = format!("http://localhost:{}", ws.port);
-                let opened_app = browser::open_app_mode(&url, &id)
+                let theme_css = browser_theme::editor_css();
+                let opened_app = browser::open_app_mode(&url, &id, &theme_css)
                     .map(|child| {
                         state.browser_children.insert(id.clone(), child);
                         true

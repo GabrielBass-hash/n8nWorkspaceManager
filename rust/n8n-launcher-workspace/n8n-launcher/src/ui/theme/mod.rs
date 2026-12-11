@@ -8,6 +8,7 @@ use iced::theme::Palette;
 use iced::widget::{button, container, svg, text_input};
 use iced::{Background, Color, Gradient, Shadow, Theme};
 
+pub mod browser;
 pub mod tokens;
 
 pub use iced::color;

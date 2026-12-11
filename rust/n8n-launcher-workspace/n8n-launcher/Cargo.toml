@@ -20,14 +20,12 @@ chrono = { version = "0.4", features = ["serde"] }
 directories = "6"
 
 # CLI / iced UI
-clap = { version = "4", features = ["derive"] }
 iced = { version = "0.14", features = ["tokio", "svg"] }
 
 # In-app MCP bridge for iced, only pulled in for `dev-mcp` builds.
 iced-mcp = { version = "0.3", optional = true }
 
 # Filesystem / process
-walkdir = "2"
 which = "8"
 libc = "0.2"
 tempfile = "3"
@@ -55,6 +53,10 @@ lazy_static = "1"
 # Résolution des binaires Chromium (chemins Homebrew / Applications).
 glob = "0.3"
 
+# Client WebSocket minimal pour injecter le thème via CDP (DevTools).
+# Pas de TLS : la connexion est strictement locale (ws://127.0.0.1:<port>).
+tungstenite = "0.30"
+
 [features]
 # The iced shell is the product: a default build must produce a runnable GUI,
 # not a binary that bails with "GUI feature not enabled".
@@ -74,10 +76,3 @@ criterion = { version = "0.8", features = ["html_reports"] }
 [[bench]]
 name = "config_store"
 harness = false
-
-# cargo-machete : clap et walkdir sont déclarés mais inutilisés dans
-# l'arbre courant (cargo check --all-features les signale). Ils sont
-# conservés car potentiellement nécessaires à l'avenir ; machete ne doit
-# donc pas les remonter comme des erreurs.
-[package.metadata.cargo-machete]
-ignored = ["clap", "walkdir"]

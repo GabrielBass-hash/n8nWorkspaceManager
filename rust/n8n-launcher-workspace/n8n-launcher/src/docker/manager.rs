@@ -174,14 +174,27 @@ impl DockerManager {
     /// Démarre le daemon Docker s'il n'est pas déjà up : Docker Desktop via
     /// `open -a Docker` sur macOS, `systemctl start docker` sur Linux. Best
     /// effort : renvoie une erreur explicite si la plateforme est absente.
+    ///
+    /// `--no-ask-password` empêche systemd de lever une demande polkit
+    /// interactive : un launcher qui tourne en arrière-plan ne doit jamais
+    /// faire surgir une fenêtre de mot de passe. Sans droits, l'appel échoue
+    /// et l'appelant affiche « Docker non disponible ».
     pub fn start_daemon(&self) -> Result<(), String> {
         if self.is_daemon_ready() {
             return Ok(());
         }
+        // Ne jamais tenter de démarrer un daemon si le CLI lui-même manque :
+        // cela lançait `systemctl start docker` (donc un prompt polkit) alors
+        // qu'aucun Docker n'est installé.
+        if !self.check_available().available {
+            return Err(format!("Docker CLI introuvable ({})", self.command));
+        }
         let spawn = if cfg!(target_os = "macos") {
             Command::new("open").args(["-a", "Docker"]).spawn()
         } else if cfg!(target_os = "linux") {
-            Command::new("systemctl").args(["start", "docker"]).spawn()
+            Command::new("systemctl")
+                .args(["--no-ask-password", "start", "docker"])
+                .spawn()
         } else {
             return Err(
                 "Automatic Docker daemon startup is not supported on this platform".to_string(),
@@ -195,6 +208,9 @@ impl DockerManager {
     /// démarrage via `start_daemon` si nécessaire. Bloquant (sleep sur le thread
     /// appelant) : à appeler dans un `spawn_blocking`.
     pub fn ensure_daemon(&self, timeout: Duration) -> Result<(), String> {
+        if !self.check_available().available {
+            return Err(format!("Docker CLI introuvable ({})", self.command));
+        }
         if self.is_daemon_ready() {
             return Ok(());
         }
