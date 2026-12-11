@@ -6,6 +6,7 @@ pub mod close;
 pub mod dialogs;
 pub mod errors;
 pub mod integration_harness;
+#[cfg(test)]
 pub mod integration_tests;
 pub mod manager;
 pub mod status;

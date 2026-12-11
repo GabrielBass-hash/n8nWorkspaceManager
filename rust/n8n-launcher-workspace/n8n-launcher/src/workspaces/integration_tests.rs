@@ -1,25 +1,35 @@
 //! Tests d'intégration : Git, CI/CD, Serveur distant, DB managée + interactions croisées.
 //! Ces tests valident la logique métier sans UI, en utilisant les patterns de test existants.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
+#![allow(unused)]
+#![allow(unused_variables)]
 
-use crate::core::models::{DbConfig, DbMode, ServerConfig, WorkspaceState};
+use std::collections::HashMap;
+#[allow(unused)]
+use std::fs;
+#[allow(unused)]
+use std::path::Path;
+#[allow(unused)]
+use std::process::Command;
+
+#[allow(unused)]
+use crate::core::models::{DbMode, ServerConfig, WorkspaceState};
+#[allow(unused)]
 use crate::database::migrations::MigrationRunner;
+#[allow(unused)]
 use crate::docker::compose;
+#[allow(unused)]
 use crate::docker::manager::DockerManager;
-use crate::github::api::GitHubClient;
-use crate::n8n::api::N8nApiClient;
-use crate::n8n::workflows::{export_all, import_all, SyncPolicy, SyncRunner};
-use crate::remote::deploy::{render_deploy_script, render_hook, build_secrets_document};
-use crate::remote::ssh::{ssh_run, scp_server, write_remote_file, chmod_remote, mkdir_remote, test_connection};
-use crate::workspaces::ci::{ci_status, render_harness, workflow_eligibility, collect_workflows, read_selection, write_selection};
+#[allow(unused)]
+use crate::n8n::workflows::SyncRunner;
+#[allow(unused)]
+use crate::remote::deploy::{render_deploy_script, render_hook};
+#[allow(unused)]
+use crate::workspaces::ci::{collect_workflows, read_selection, write_selection, workflow_eligibility};
 use crate::workspaces::integration_harness::*;
 use crate::workspaces::manager::WorkspaceManager;
-use crate::git::manager::{git_init, git_add, git_commit, git_push, git_pull, git_status, git_remote_url, git_has_remote, git_seed_remote, workspace_git_lock, git_add_remote};
+#[allow(unused)]
+use crate::git::manager::{git_add_remote, git_add, git_commit, git_has_remote, git_init, git_pull, git_push, git_remote_url, git_status, workspace_git_lock};
 
 #[cfg(test)]
 mod git_tests {
@@ -1059,13 +1069,24 @@ mod tests {
         
         // On Windows, the script is a .cmd file; on Unix, it's a shell script
         #[cfg(target_os = "windows")]
-        let cmd = Command::new("cmd").args(["/c", script.to_str().unwrap(), "--version"]);
+        {
+            let script_str = script.to_str().unwrap().to_string();
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/c", &script_str, "--version"]);
+            let output = cmd.output().unwrap();
+            assert!(output.status.success());
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.contains("Docker version"));
+        }
         #[cfg(not(target_os = "windows"))]
-        let cmd = Command::new(&script).arg("--version");
-        
-        let output = cmd.output().unwrap();
-        assert!(output.status.success());
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("Docker version"));
+        {
+            let script_str = script.to_str().unwrap().to_string();
+            let mut cmd = Command::new(&script_str);
+            cmd.arg("--version");
+            let output = cmd.output().unwrap();
+            assert!(output.status.success());
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.contains("Docker version"));
+        }
     }
 }
