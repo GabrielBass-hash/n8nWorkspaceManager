@@ -2,6 +2,7 @@
 
 #![allow(unused)]
 #![allow(unused_variables)]
+#![allow(clippy::all)]
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};

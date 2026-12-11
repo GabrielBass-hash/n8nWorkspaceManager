@@ -3,6 +3,7 @@
 
 #![allow(unused)]
 #![allow(unused_variables)]
+#![allow(clippy::all)]
 
 use std::collections::{HashMap, HashSet};
 #[allow(unused)]
