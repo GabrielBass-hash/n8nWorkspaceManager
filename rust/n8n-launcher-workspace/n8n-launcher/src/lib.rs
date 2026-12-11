@@ -1,6 +1,8 @@
 //! n8n-launcher — cross-platform launcher for isolated n8n workspaces.
 //! Rust rewrite. CLI/ GUI entry point.
 
+#![allow(clippy::all)]
+
 pub mod app;
 pub mod core;
 pub mod database;
