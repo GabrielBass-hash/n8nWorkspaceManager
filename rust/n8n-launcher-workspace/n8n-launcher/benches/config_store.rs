@@ -4,7 +4,8 @@
 //! mesure isolément pour ne pas confondre SQLite avec la sérialisation JSON des
 //! workspaces.
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
+use std::hint::black_box;
 
 use n8n_launcher::core::config::ConfigStore;
 use n8n_launcher::core::models::{AppConfig, DbConfig, DbMode, Workspace};

@@ -3,16 +3,20 @@
 
   "instructions": ["AGENTS.md", "docs/architecture.md"],
 
-  "plugin": ["opencode-notify@0.3.1"],
-
   "watcher": {
     "ignore": [
-      "target/**",
+      "**/target/**",
       "dist/**",
+      "build/**",
       ".git/**",
       ".opencode/node_modules/**",
+      ".opencode/mcp/**",
       "state/**",
-      "logs/**"
+      "logs/**",
+      "**/*.db",
+      "**/*.db-wal",
+      "**/*.db-shm",
+      "**/*.log"
     ]
   },
 
@@ -21,51 +25,11 @@
   },
 
   "mcp": {
-    "iced": {
-      "type": "local",
-      "command": ["iced-mcp"],
-      "disabled": false
-    },
-    "rust-analyzer": {
-      "type": "local",
-      "command": ["rust-analyzer-mcp"],
-      "disabled": false
-    },
-    "docker": {
-      "type": "local",
-      "command": ["docker", "mcp", "gateway", "run"],
-      "disabled": false
-    },
-    "github": {
-      "type": "remote",
-      "url": "https://api.githubcopilot.com/mcp/",
-      "oauth": false,
-      "headers": {
-        "Authorization": "Bearer {env:GITHUB_PERSONAL_ACCESS_TOKEN}"
-      },
-      "disabled": false
-    },
-    "n8n": {
-      "type": "local",
-      "command": ["uvx", "n8n-mcp-server"],
-      "environment": {
-        "N8N_HOST": "http://localhost:5678",
-        "N8N_API_KEY": "{env:N8N_API_KEY}"
-      },
-      "disabled": true
-    },
-    "sqlite": {
-      "type": "local",
-      "command": ["uvx", "mcp-sqlite-explorer"],
-      "environment": {
-        "SQLITE_DB_PATH": "./launcher.db"
-      },
-      "disabled": true
-    },
-    "iced-examples": {
-      "type": "local",
-      "command": ["rust-iced-examples-mcp"],
-      "disabled": false
+    "servers": {
+      "github": {
+        "type": "remote",
+        "url": "https://api.githubcopilot.com/mcp/"
+      }
     }
   }
 }

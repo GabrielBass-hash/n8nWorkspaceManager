@@ -223,6 +223,9 @@ pub struct LauncherState {
     pub awaiting_gh_login: bool,
     /// Instant de démarrage de l'attente `gh auth login` (pour le timeout).
     pub gh_login_started: Option<Instant>,
+    /// Création en cours : empêche un second `CreateWorkspace` pendant le
+    /// traitement du premier (double double-clic rapide sur le fond).
+    pub creating: bool,
 }
 
 impl Default for LauncherState {
@@ -245,6 +248,7 @@ impl Default for LauncherState {
             token_present: false,
             awaiting_gh_login: false,
             gh_login_started: None,
+            creating: false,
         }
     }
 }
@@ -647,6 +651,7 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             }
         }
         Message::CreateFinished(result) => {
+            state.creating = false;
             match *result {
                 Ok(workspace) => {
                     // La carte fraîchement créée passe en mode édition du nom.
@@ -850,7 +855,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             // name (« Nouveau workspace », puis « Nouveau workspace 2 », …).
             // Aucune zone n'émet ce message depuis les cartes : elles
             // consomment leurs appuis (`ConsumePress`).
-            if state.screen != Screen::Workspaces {
+            if state.screen != Screen::Workspaces || state.creating {
                 return iced::Task::none();
             }
             // La nouvelle carte doit être visible : sinon un filtre ou une
@@ -858,6 +863,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             state.workspaces_screen.filter = None;
             state.workspaces_screen.search.clear();
             state.workspaces_screen.edit_name = sample_workspace_name(&state.workspaces);
+            state.creating = true;
             return submit_create(state);
         }
         WorkspaceMessage::OpenWorkspace(id) => {
@@ -1261,6 +1267,45 @@ mod tests {
             Message::Workspaces(WorkspaceMessage::CreateWorkspace),
         );
         assert_eq!(state.workspaces_screen.edit_name, "");
+    }
+
+    /// Un second CreateWorkspace est ignoré tant que la première création
+    /// n'est pas terminée (`creating = true`). Empêche un double double-clic
+    /// rapide de créer deux workspaces.
+    #[test]
+    fn test_create_workspace_ignored_while_creating() {
+        let mut state = LauncherState {
+            screen: Screen::Workspaces,
+            ..Default::default()
+        };
+        // Premier CreateWorkspace : accepted
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::CreateWorkspace),
+        );
+        assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace");
+        assert!(state.creating);
+        // Deuxième CreateWorkspace immédiat : ignoré car creating = true
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::CreateWorkspace),
+        );
+        // edit_name inchangé, creating toujours true
+        assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace");
+        assert!(state.creating);
+        // Simule la fin de création (erreur)
+        let _ = update(
+            &mut state,
+            Message::CreateFinished(Box::new(Err("simulated".to_string()))),
+        );
+        assert!(!state.creating);
+        // Maintenant un nouveau CreateWorkspace est accepté
+        // (le nom revient à "Nouveau workspace" car aucun workspace n'a été créé)
+        let _ = update(
+            &mut state,
+            Message::Workspaces(WorkspaceMessage::CreateWorkspace),
+        );
+        assert_eq!(state.workspaces_screen.edit_name, "Nouveau workspace");
     }
 
     /// Le double-clic sur une carte ouvre le workspace : la carte passe en
