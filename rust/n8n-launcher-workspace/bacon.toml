@@ -1,0 +1,17 @@
+# Boucle de développement locale pour n8n-launcher.
+#
+# Lancer : `bacon` (job par défaut = clippy aligné sur le gate CI)
+# Ou : `bacon nextest`, `bacon deny`
+#
+# rust-analyzer.checkOnSave doit être désactivé quand bacon tourne :
+# les deux partagent le verrou de `target/` (25 Go, builds iced lents).
+
+[jobs.clippy]
+command = ["cargo", "clippy", "--workspace", "--all-features", "--all-targets", "--", "-D", "warnings"]
+default = true
+
+[jobs.nextest]
+command = ["cargo", "nextest", "run", "--lib", "--workspace", "--all-features"]
+
+[jobs.deny]
+command = ["cargo", "deny", "check"]

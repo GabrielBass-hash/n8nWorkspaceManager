@@ -26,6 +26,9 @@ allow = [
     "CC0-1.0",
     "Unicode-3.0",
     "BSL-1.0",
+    # webpki-root-certs (1.0.12) via rustls-platform-verifier → reqwest :
+    # licence de données racines, permissive.
+    "CDLA-Permissive-2.0",
 ]
 # Une licence autorisée mais absente de l'arbre n'est pas une erreur.
 unused-allowed-license = "allow"
@@ -34,3 +37,22 @@ unused-allowed-license = "allow"
 # licence : ne pas le traiter comme « unlicensed ».
 [licenses.private]
 ignore = true
+
+# Détecter les doublons de versions entre crates (ex. plusieurs versions de
+# serde/tokio dans l'arbre). En « warn » pour ne pas bloquer sur iced/wgpu
+# qui traînent plusieurs versions de dépendances transitives.
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+# Refuser les registres/dépôts git inconnus : toute dépendance doit venir de
+# crates.io (verrouillé par Cargo.lock).
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# Réutiliser la base RustSec déjà consultée par cargo-audit. Toute vulnérabilité
+# détectée fait échouer le job.
+[advisories]
+version = 2
+ignore = []

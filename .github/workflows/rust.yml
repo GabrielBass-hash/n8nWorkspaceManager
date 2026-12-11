@@ -43,6 +43,13 @@ jobs:
       - name: Run clippy (deny warnings)
         working-directory: ${{ env.WORKSPACE_DIR }}
         run: cargo clippy --workspace --all-features -- -D warnings
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+      - name: Run cargo machete (dépendances inutilisées)
+        working-directory: ${{ env.WORKSPACE_DIR }}
+        run: cargo machete
 
   test:
     name: Tests ${{ matrix.os }}
@@ -69,9 +76,19 @@ jobs:
             ~/.cargo/registry
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Run full test suite
         working-directory: ${{ env.WORKSPACE_DIR }}
-        run: cargo test --workspace --all-features
+        run: cargo nextest run --workspace --all-features --profile ci
+      - name: Upload JUnit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ matrix.os }}
+          path: ${{ env.WORKSPACE_DIR }}/junit.xml
 
   integration:
     name: Docker integration (Ubuntu)
@@ -165,3 +182,51 @@ jobs:
         with:
           name: n8n-launcher-${{ matrix.os }}
           path: "${{ env.WORKSPACE_DIR }}/dist/n8n-launcher${{ matrix.os == 'Windows' && '.exe' || '' }}"
+
+  deny:
+    name: cargo deny (licences, bans, sources, advisories)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Run cargo deny check
+        run: cargo deny check
+
+  msrv:
+    name: MSRV (rust-version du workspace)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92
+      - name: Check workspace compiles on MSRV
+        run: cargo check --workspace --all-features --locked
+
+  coverage:
+    name: Coverage (llvm-cov, lib uniquement)
+    needs: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Measure coverage
+        run: cargo llvm-cov --workspace --all-features --lib --lcov --output-path lcov.info
+      - name: Upload LCOV
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-lcov
+          path: rust/n8n-launcher-workspace/lcov.info

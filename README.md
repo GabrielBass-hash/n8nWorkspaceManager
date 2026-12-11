@@ -186,20 +186,20 @@ tests; they self-skip when no daemon is available.
 
 ## Development
 
-Rust 1.97 or newer, with `cargo` from a stable toolchain.
+Rust 1.92 or newer, with `cargo` from a stable toolchain.
 
 ```bash
 cd rust/n8n-launcher-workspace
-cargo test --workspace --all-features        # 142 inline unit tests
-cargo test --test docker_integration         # 3 tests; needs a Docker daemon
+cargo nextest run --workspace --all-features   # 477 inline unit tests (exclut les intégrations Docker)
+cargo test --test docker_integration           # 3 tests; needs a Docker daemon
 cargo build --release
 cd ../..
 bash scripts/build.sh                        # copies the binary into dist/
 dist/n8n-launcher --self-test                # smoke-test that artifact
 ```
 
-`cargo test --workspace --all-features` currently runs **142 inline unit tests**;
-the integration target adds **3 Docker tests** (145 in total). The default build
+`cargo nextest run --workspace --all-features` currently runs **477 inline unit tests**;
+the integration target adds **3 Docker tests** (480 in total). The default build
 has the GUI feature enabled, so `--all-features` tests the code a release binary
 actually ships.
 
@@ -210,12 +210,14 @@ The workspace recommends `rust-analyzer`, and `Ctrl+Shift+B` runs `cargo build`.
 
 ## CI and releases
 
-`.github/workflows/rust.yml` runs `cargo test --workspace --all-features` on
+`.github/workflows/rust.yml` runs `cargo nextest run --workspace --all-features` on
 `ubuntu-latest`, `macos-latest` and `windows-latest` (`fail-fast: false`), a
-dedicated `lint` job (`cargo fmt --check` + `cargo clippy -- -D warnings`),
-then `cargo test --test docker_integration` on Ubuntu and
-`cargo build --workspace --release` plus a `--self-test` smoke test on all three
-OS. Versioned binaries are uploaded as artifacts.
+dedicated `lint` job (`cargo fmt --check` + `cargo clippy -- -D warnings` +
+`cargo machete`), then `cargo test --test docker_integration` on Ubuntu. Additional
+jobs: `deny` (licences, doublons de versions, sources, advisories via cargo-deny),
+`msrv` (compilation en 1.92), `coverage` (llvm-cov sur le crate lib),
+then `cargo build --workspace --release` plus a `--self-test` smoke test on all
+three OS. Versioned binaries are uploaded as artifacts.
 
 `.github/workflows/release.yml` fires only on pushes to `main` (or tag pushes).
 It reads the version from `[workspace.package]` in

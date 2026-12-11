@@ -9,6 +9,10 @@
 | `cd rust/n8n-launcher-workspace && cargo build --release` | Release build (default `gui` feature enabled) |
 | `bash scripts/build.sh` | Build + versioned binary in `dist/` + SHA256 + `--self-test` |
 | `cargo fmt --check && cargo clippy --workspace --all-features -- -D warnings` | Lint (matches CI) |
+| `cargo nextest run --workspace --all-features` | Tests (nextest, isole chaque test, exclut les intégrations Docker) |
+| `cargo deny check` | Licences, doublons, sources, advisories (cargo-deny) |
+| `cargo machete` | Dépendances déclarées mais inutilisées |
+| `bacon` | Boucle locale alignée sur le gate CI (clippy / nextest / deny) |
 | `dist/n8n-launcher --self-test` | Smoke-test built binary (needs display/Xvfb on Linux) |
 
 ## Project Structure
@@ -78,15 +82,19 @@ n8n-launcher/
 ## Development Workflow
 
 1. **Edit code** in `rust/n8n-launcher-workspace/n8n-launcher/src/`
-2. **Run tests**: `cargo test --workspace --all-features`
-3. **Lint**: `cargo fmt --check && cargo clippy --workspace --all-features -- -D warnings`
-4. **Build release**: `cargo build --release` (or `bash scripts/build.sh` for versioned artifact)
-5. **Verify**: `dist/n8n-launcher-<version>-<os>-<arch> --self-test`
+2. **Run tests**: `cargo nextest run --workspace --all-features` (ou `cargo test --workspace --all-features` si nextest absent). Les intégrations Docker/SSH sont exclues du run standard et passent dans le job CI `integration`.
+3. **Lint**: `cargo fmt --check && cargo clippy --workspace --all-features --all-targets -- -D warnings`
+4. **Dépendances**: `cargo machete` (aucune dépendance déclarée mais inutilisée)
+5. **Licences/sécurité**: `cargo deny check`
+6. **Boucle locale** (optionnel): `bacon` rejoue exactement le gate CI (clippy → nextest → deny). Désactiver `rust-analyzer.checkOnSave` quand bacon tourne (verrou `target/` partagé).
+7. **Build release**: `cargo build --release` (or `bash scripts/build.sh` for versioned artifact)
+8. **Verify**: `dist/n8n-launcher --self-test`
 
 ## CI Notes
 
 - **Rust toolchain**: stable via `dtolnay/rust-toolchain@stable` (auto-updates)
 - **Cache keys** include `Cargo.lock` hash
+- **Jobs CI**: `lint` (fmt + clippy + machete), `test` (nextest, 3 OS), `integration` (Docker, ubuntu), `deny` (licences/sources/advisories), `msrv` (rust-version 1.92), `coverage` (llvm-cov, lib), `release-smoke` (build + --self-test, 3 OS)
 - **Release gate**: `cargo audit` must pass (job `audit` in release.yml)
 - **Artifacts**: versioned binary per OS + `SHA256SUMS.txt` uploaded to GitHub Release on tag `v<version>`
 - **Branch strategy**: `dev` is work/CI branch; `main` only on server bare repo (publish pushes `dev → main`)

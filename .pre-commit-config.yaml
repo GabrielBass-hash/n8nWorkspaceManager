@@ -31,8 +31,14 @@ repos:
         args: ["-c", "cd rust/n8n-launcher-workspace && cargo clippy --workspace --all-features --all-targets -- -D warnings"]
         files: \.rs$
       - id: cargo-test-lib
-        name: cargo test --lib (workspace)
+        name: cargo test --lib (workspace, nextest si présent)
         entry: sh
         language: system
-        args: ["-c", "cd rust/n8n-launcher-workspace && cargo test --lib --workspace --all-features"]
+        args: ["-c", "cd rust/n8n-launcher-workspace && (command -v cargo-nextest >/dev/null && cargo nextest run --lib --workspace --all-features || cargo test --lib --workspace --all-features)"]
         files: \.rs$
+      - id: cargo-machete
+        name: cargo machete (dépendances inutilisées)
+        entry: sh
+        language: system
+        args: ["-c", "cd rust/n8n-launcher-workspace && cargo machete"]
+        files: Cargo\.toml$

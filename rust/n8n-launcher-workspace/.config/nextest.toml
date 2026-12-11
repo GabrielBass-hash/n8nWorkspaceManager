@@ -1,9 +1,19 @@
+# Profil utilisé par défaut (local et pré-commit) et par la CI.
+#
+# Les tests d'intégration Docker/SSH ne tournent que dans le job dédié
+# `integration` ; ils sont exclus du run standard pour ne pas bloquer un poste
+# sans démon Docker.
+[profile.default]
+fail-fast = false
+default-filter = "not binary(docker_integration)"
+
 # Profil utilisé par la CI.
 #
 # `fail-fast = false` laisse toute la suite s'exécuter pour produire un rapport
 # complet, et la sortie JUnit est uploadée comme artefact par le job `test`.
 [profile.ci]
 fail-fast = false
+default-filter = "not binary(docker_integration)"
 
 [profile.ci.junit]
 path = "junit.xml"
