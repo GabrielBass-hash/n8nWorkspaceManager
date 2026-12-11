@@ -1,5 +1,8 @@
 //! Harness d'intégration : mocks n8n, GitHub, SSH, Docker pour tests déterministes.
 
+#![allow(unused)]
+#![allow(unused_variables)]
+
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
