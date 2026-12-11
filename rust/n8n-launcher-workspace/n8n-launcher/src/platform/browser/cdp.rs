@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
-use tungstenite::{connect, Message};
 use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Message, connect};
 
 /// Injects the theme CSS into the Chromium profile's active page via CDP.
 ///
@@ -65,8 +65,8 @@ pub fn inject_theme(profile_dir: &Path, theme_css: &str) -> Result<(), String> {
     let ws_url = format!("ws://127.0.0.1:{port}{}", target.web_socket_debugger_url);
 
     // 3. Connect via WebSocket and send CDP commands.
-    let (mut socket, _response) = connect(&ws_url)
-        .map_err(|e| format!("WebSocket connect: {e}"))?;
+    let (mut socket, _response) =
+        connect(&ws_url).map_err(|e| format!("WebSocket connect: {e}"))?;
 
     // Enable Page domain.
     send_cdp(&mut socket, 1, "Page.enable", serde_json::json!({}))?;

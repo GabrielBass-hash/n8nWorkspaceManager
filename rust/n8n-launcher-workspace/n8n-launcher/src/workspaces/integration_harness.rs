@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::core::models::{AppConfig, DbConfig, DbMode, ServerConfig, Workspace, WorkspaceState};
 use crate::core::config::ConfigStore;
+use crate::core::models::{AppConfig, DbConfig, DbMode, ServerConfig, Workspace, WorkspaceState};
 use crate::docker::manager::DockerManager;
 use crate::workspaces::manager::WorkspaceManager;
 
@@ -80,7 +80,10 @@ impl MockN8nServer {
                             });
                             let (status, body) = {
                                 let routes_lock = routes.lock().unwrap();
-                                routes_lock.get(&path).cloned().unwrap_or((404, r#"{"error":"not found"}"#.to_string()))
+                                routes_lock
+                                    .get(&path)
+                                    .cloned()
+                                    .unwrap_or((404, r#"{"error":"not found"}"#.to_string()))
                             };
                             let resp = format!(
                                 "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -113,7 +116,10 @@ impl MockN8nServer {
     }
 
     pub fn set_route(&self, path: &str, status: u16, body: &str) {
-        self.routes.lock().unwrap().insert(path.to_string(), (status, body.to_string()));
+        self.routes
+            .lock()
+            .unwrap()
+            .insert(path.to_string(), (status, body.to_string()));
     }
 
     pub fn get_requests(&self) -> Vec<CapturedRequest> {
@@ -135,7 +141,14 @@ impl Drop for MockN8nServer {
     }
 }
 
-fn parse_http_request(text: &str) -> Option<(String, String, HashMap<String, String>, Option<serde_json::Value>)> {
+fn parse_http_request(
+    text: &str,
+) -> Option<(
+    String,
+    String,
+    HashMap<String, String>,
+    Option<serde_json::Value>,
+)> {
     let (head, body_str) = text.split_once("\r\n\r\n").unwrap_or((text, ""));
     let mut lines = head.lines();
     let request_line = lines.next()?;
@@ -223,7 +236,8 @@ impl MockGitHubServer {
                                 body: body.clone(),
                                 headers: headers.clone(),
                             });
-                            let (status, resp_body) = handle_github_request(method, path, headers, body, &repos);
+                            let (status, resp_body) =
+                                handle_github_request(method, path, headers, body, &repos);
                             let resp = format!(
                                 "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                                 status,
@@ -256,19 +270,28 @@ impl MockGitHubServer {
 
     pub fn create_repo(&self, owner: &str, name: &str, default_branch: &str) {
         let key = format!("{}/{}", owner, name);
-        self.repos.lock().unwrap().insert(key, MockRepo {
-            owner: owner.to_string(),
-            name: name.to_string(),
-            default_branch: default_branch.to_string(),
-            workflows: HashMap::new(),
-            workflow_runs: Vec::new(),
-            secrets: HashMap::new(),
-        });
+        self.repos.lock().unwrap().insert(
+            key,
+            MockRepo {
+                owner: owner.to_string(),
+                name: name.to_string(),
+                default_branch: default_branch.to_string(),
+                workflows: HashMap::new(),
+                workflow_runs: Vec::new(),
+                secrets: HashMap::new(),
+            },
+        );
     }
 
     pub fn add_workflow_run(&self, owner: &str, name: &str, run: serde_json::Value) {
         let key = format!("{}/{}", owner, name);
-        self.repos.lock().unwrap().get_mut(&key).unwrap().workflow_runs.push(run);
+        self.repos
+            .lock()
+            .unwrap()
+            .get_mut(&key)
+            .unwrap()
+            .workflow_runs
+            .push(run);
     }
 
     pub fn get_requests(&self) -> Vec<CapturedRequest> {
@@ -295,7 +318,7 @@ fn handle_github_request(
 ) -> (u16, String) {
     let auth = headers.get("authorization").cloned().unwrap_or_default();
     let _token = auth.strip_prefix("Bearer ").unwrap_or(&auth);
-    
+
     let parts: Vec<&str> = path.split('/').collect();
     if parts.len() < 4 || parts[1] != "repos" {
         return (404, r#"{"message":"Not Found"}"#.to_string());
@@ -303,7 +326,7 @@ fn handle_github_request(
     let owner = parts[2];
     let name = parts[3];
     let key = format!("{}/{}", owner, name);
-    
+
     let repos_lock = repos.lock().unwrap();
     let repo = match repos_lock.get(&key) {
         Some(r) => r,
@@ -405,25 +428,33 @@ impl MockSshServer {
                                 Err(_) => return,
                             };
                             let lines: Vec<&str> = text.lines().collect();
-                            if lines.is_empty() { return; }
+                            if lines.is_empty() {
+                                return;
+                            }
                             let cmd = lines[0];
                             exec.lock().unwrap().push(cmd.to_string());
-                            
+
                             if cmd.starts_with("cat > ") && cmd.contains("<<") {
                                 let parts: Vec<&str> = cmd.split("cat > ").collect();
                                 if parts.len() == 2 {
-                                    let file_part = parts[1].split(" <<").next().unwrap_or("").trim();
+                                    let file_part =
+                                        parts[1].split(" <<").next().unwrap_or("").trim();
                                     let content = lines[1..].join("\n");
                                     files.lock().unwrap().insert(file_part.to_string(), content);
                                 }
                             }
 
-                            let (exit_code, stdout, stderr) = responses.lock().unwrap()
+                            let (exit_code, stdout, stderr) = responses
+                                .lock()
+                                .unwrap()
                                 .get(cmd)
                                 .cloned()
                                 .unwrap_or((0, "".to_string(), "".to_string()));
-                            
-                            let resp = format!("EXIT:{}\nSTDOUT:{}\nSTDERR:{}\n", exit_code, stdout, stderr);
+
+                            let resp = format!(
+                                "EXIT:{}\nSTDOUT:{}\nSTDERR:{}\n",
+                                exit_code, stdout, stderr
+                            );
                             let _ = stream.write_all(resp.as_bytes());
                         });
                     }
@@ -446,7 +477,10 @@ impl MockSshServer {
     }
 
     pub fn set_response(&self, command: &str, exit_code: i32, stdout: &str, stderr: &str) {
-        self.command_responses.lock().unwrap().insert(command.to_string(), (exit_code, stdout.to_string(), stderr.to_string()));
+        self.command_responses.lock().unwrap().insert(
+            command.to_string(),
+            (exit_code, stdout.to_string(), stderr.to_string()),
+        );
     }
 
     pub fn get_executed_commands(&self) -> Vec<String> {
@@ -482,7 +516,8 @@ pub fn create_fake_docker_script(tmpdir: &Path, responses: FakeDockerResponses) 
 
 fn create_fake_docker_script_unix(tmpdir: &Path, responses: FakeDockerResponses) -> PathBuf {
     let script = tmpdir.join("docker");
-    let mut content = String::from(r##"#!/bin/sh
+    let mut content = String::from(
+        r##"#!/bin/sh
 # Fake docker for testing
 
 case "$1" in
@@ -549,20 +584,27 @@ case "$1" in
         ;;
 esac
 exit 1
-"##);
+"##,
+    );
 
     if !responses.ps_output.is_empty() {
         content = content.replace(
             r#"echo '{"Service":"n8n","State":"running"}'"#,
-            &format!(r#"echo '{}'"#, responses.ps_output)
+            &format!(r#"echo '{}'"#, responses.ps_output),
         );
     }
     if responses.exec_exit_code != 0 {
-        content = content.replace("exit 0\n                ;;\n            esac", &format!("exit {}\n                ;;\n            esac", responses.exec_exit_code));
+        content = content.replace(
+            "exit 0\n                ;;\n            esac",
+            &format!(
+                "exit {}\n                ;;\n            esac",
+                responses.exec_exit_code
+            ),
+        );
     }
 
     std::fs::write(&script, content).unwrap();
-    
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -570,13 +612,14 @@ exit 1
         perms.set_mode(0o755);
         std::fs::set_permissions(&script, perms).unwrap();
     }
-    
+
     script
 }
 
 fn create_fake_docker_script_windows(tmpdir: &Path, responses: FakeDockerResponses) -> PathBuf {
     let script = tmpdir.join("docker.cmd");
-    let mut content = String::from(r#"@echo off
+    let mut content = String::from(
+        r#"@echo off
 REM Fake docker for testing (Windows)
 
 if "%~1"=="--version" (
@@ -653,12 +696,13 @@ if "%~1"=="ps" (
     exit /b 0
 )
 exit /b 1
-"#);
+"#,
+    );
 
     if !responses.ps_output.is_empty() {
         content = content.replace(
             r#"echo {"Service":"n8n","State":"running"}"#,
-            &format!(r#"echo {}"#, responses.ps_output)
+            &format!(r#"echo {}"#, responses.ps_output),
         );
     }
 
@@ -682,7 +726,10 @@ impl Default for FakeDockerResponses {
 
 /// Fake docker script avec support migrations pour tests d'idempotence
 /// Utilise un fichier d'état pour simuler l'idempotence
-pub fn create_fake_docker_script_with_migrations(tmpdir: &Path, migrations_applied: bool) -> PathBuf {
+pub fn create_fake_docker_script_with_migrations(
+    tmpdir: &Path,
+    migrations_applied: bool,
+) -> PathBuf {
     if cfg!(target_os = "windows") {
         create_fake_docker_script_with_migrations_windows(tmpdir, migrations_applied)
     } else {
@@ -690,19 +737,23 @@ pub fn create_fake_docker_script_with_migrations(tmpdir: &Path, migrations_appli
     }
 }
 
-fn create_fake_docker_script_with_migrations_unix(tmpdir: &Path, migrations_applied: bool) -> PathBuf {
+fn create_fake_docker_script_with_migrations_unix(
+    tmpdir: &Path,
+    migrations_applied: bool,
+) -> PathBuf {
     let script = tmpdir.join("docker-migrations");
     let state_file = tmpdir.join("migration_state.txt");
-    
+
     // Initialize state file
     if migrations_applied {
         std::fs::write(&state_file, "applied").unwrap();
     } else {
         std::fs::write(&state_file, "none").unwrap();
     }
-    
+
     let state_file_str = state_file.display().to_string();
-    let mut content = String::from(r##"#!/bin/sh
+    let mut content = String::from(
+        r##"#!/bin/sh
 # Fake docker for testing with migrations support
 
 STATE_FILE="STATE_FILE_PLACEHOLDER"
@@ -783,12 +834,13 @@ case "$1" in
         ;;
 esac
 exit 1
-"##);
+"##,
+    );
 
     content = content.replace("STATE_FILE_PLACEHOLDER", &state_file_str);
 
     std::fs::write(&script, content).unwrap();
-    
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -796,23 +848,27 @@ exit 1
         perms.set_mode(0o755);
         std::fs::set_permissions(&script, perms).unwrap();
     }
-    
+
     script
 }
 
-fn create_fake_docker_script_with_migrations_windows(tmpdir: &Path, migrations_applied: bool) -> PathBuf {
+fn create_fake_docker_script_with_migrations_windows(
+    tmpdir: &Path,
+    migrations_applied: bool,
+) -> PathBuf {
     let script = tmpdir.join("docker-migrations.cmd");
     let state_file = tmpdir.join("migration_state.txt");
-    
+
     // Initialize state file
     if migrations_applied {
         std::fs::write(&state_file, "applied").unwrap();
     } else {
         std::fs::write(&state_file, "none").unwrap();
     }
-    
+
     let state_file_str = state_file.display().to_string().replace("\\", "\\\\");
-    let mut content = String::from(r#"@echo off
+    let mut content = String::from(
+        r#"@echo off
 REM Fake docker for testing with migrations support (Windows)
 
 set STATE_FILE=STATE_FILE_PLACEHOLDER
@@ -898,7 +954,8 @@ if "%~1"=="ps" (
     exit /b 0
 )
 exit /b 1
-"#);
+"#,
+    );
 
     content = content.replace("STATE_FILE_PLACEHOLDER", &state_file_str);
 
@@ -924,7 +981,7 @@ impl TestManager {
     pub fn new() -> std::io::Result<Self> {
         let tmpdir = tempfile::tempdir()?;
         let fake_docker = create_fake_docker_script(tmpdir.path(), FakeDockerResponses::default());
-        
+
         let store = ConfigStore::new(tmpdir.path().join("launcher.db"));
         let config = AppConfig::new(
             "owner@example.com".to_string(),
@@ -932,10 +989,10 @@ impl TestManager {
             tmpdir.path().join("work"),
         );
         store.save(&config).unwrap();
-        
+
         let docker = DockerManager::new(fake_docker.to_str().unwrap());
         let manager = WorkspaceManager::new(&store, &docker);
-        
+
         Ok(Self {
             manager,
             store,
@@ -966,12 +1023,21 @@ impl TestManager {
         let wdir = self.tmpdir.path().join("ws").join(name);
         std::fs::create_dir_all(&wdir).unwrap();
         let db = DbConfig::new(db_mode);
-        self.manager.create(name, wdir, Some(db), None, None).unwrap()
+        self.manager
+            .create(name, wdir, Some(db), None, None)
+            .unwrap()
     }
 
-    pub fn create_workspace_with_git(&self, name: &str, db_mode: DbMode, remote_url: &str) -> Workspace {
+    pub fn create_workspace_with_git(
+        &self,
+        name: &str,
+        db_mode: DbMode,
+        remote_url: &str,
+    ) -> Workspace {
         let ws = self.create_workspace(name, db_mode);
-        self.manager.git_init_workspace(&ws, Some(remote_url)).unwrap();
+        self.manager
+            .git_init_workspace(&ws, Some(remote_url))
+            .unwrap();
         self.manager.find(&ws.id).unwrap()
     }
 }
@@ -982,22 +1048,38 @@ impl TestManager {
 
 pub fn assert_workspace_state(manager: &WorkspaceManager, ws_id: &str, expected: WorkspaceState) {
     let ws = manager.find(ws_id).unwrap();
-    assert_eq!(ws.state, expected, "Workspace {}: expected {:?}, got {:?}", ws_id, expected, ws.state);
+    assert_eq!(
+        ws.state, expected,
+        "Workspace {}: expected {:?}, got {:?}",
+        ws_id, expected, ws.state
+    );
 }
 
 pub fn assert_git_remote_clean(ws: &Workspace, expected_url: &str) {
     let actual = crate::git::manager::git_remote_url(&ws.workflows_dir, None);
-    assert_eq!(actual, Some(expected_url.to_string()), "Remote URL should not contain token");
+    assert_eq!(
+        actual,
+        Some(expected_url.to_string()),
+        "Remote URL should not contain token"
+    );
 }
 
 pub fn assert_compose_has_service(compose_path: &Path, service: &str) {
     let content = std::fs::read_to_string(compose_path).unwrap();
-    assert!(content.contains(&format!("  {}:", service)), "Compose missing service: {}", service);
+    assert!(
+        content.contains(&format!("  {}:", service)),
+        "Compose missing service: {}",
+        service
+    );
 }
 
 pub fn assert_compose_not_has_service(compose_path: &Path, service: &str) {
     let content = std::fs::read_to_string(compose_path).unwrap();
-    assert!(!content.contains(&format!("  {}:", service)), "Compose should not have service: {}", service);
+    assert!(
+        !content.contains(&format!("  {}:", service)),
+        "Compose should not have service: {}",
+        service
+    );
 }
 
 #[cfg(test)]
@@ -1016,8 +1098,12 @@ mod tests {
     #[test]
     fn test_mock_n8n_server() {
         let mock = MockN8nServer::new().unwrap();
-        mock.set_route("/api/v1/workflows", 200, r#"{"data":[{"id":"w1","name":"Test"}]}"#);
-        
+        mock.set_route(
+            "/api/v1/workflows",
+            200,
+            r#"{"data":[{"id":"w1","name":"Test"}]}"#,
+        );
+
         let client = reqwest::blocking::Client::new();
         let resp = client.get(mock.url() + "/api/v1/workflows").send().unwrap();
         assert_eq!(resp.status(), 200);
@@ -1029,7 +1115,7 @@ mod tests {
     fn test_mock_github_server() {
         let mock = MockGitHubServer::new().unwrap();
         mock.create_repo("owner", "repo", "main");
-        
+
         let client = reqwest::blocking::Client::new();
         let resp = client.get(mock.url() + "/repos/owner/repo").send().unwrap();
         assert_eq!(resp.status(), 200);
@@ -1039,7 +1125,7 @@ mod tests {
     fn test_mock_ssh_server() {
         let mock = MockSshServer::new().unwrap();
         mock.set_response("echo hello", 0, "hello\n", "");
-        
+
         let cmds = mock.get_executed_commands();
         assert!(cmds.is_empty());
     }
@@ -1048,7 +1134,7 @@ mod tests {
     fn test_fake_docker_script() {
         let tmpdir = tempfile::tempdir().unwrap();
         let script = create_fake_docker_script(tmpdir.path(), FakeDockerResponses::default());
-        
+
         let output = Command::new(&script).arg("--version").output().unwrap();
         assert!(output.status.success());
         let stdout = String::from_utf8_lossy(&output.stdout);

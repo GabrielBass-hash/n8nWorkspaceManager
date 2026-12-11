@@ -26,8 +26,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Garde-fous : jamais la config ni un dossier de travail réels.
     let work_dir = std::env::var("N8N_LAUNCHER_VISUAL_WORK_DIR")
         .map_err(|_| "N8N_LAUNCHER_VISUAL_WORK_DIR est requis (bac à sable)")?;
-    let sandbox = std::env::var("XDG_CONFIG_HOME")
-        .map_err(|_| "XDG_CONFIG_HOME est requis (bac à sable)")?;
+    let sandbox =
+        std::env::var("XDG_CONFIG_HOME").map_err(|_| "XDG_CONFIG_HOME est requis (bac à sable)")?;
     if !work_dir.contains("n8n-launcher-visual") && !work_dir.starts_with(&sandbox) {
         return Err(format!("dossier de travail hors bac à sable : {work_dir}").into());
     }

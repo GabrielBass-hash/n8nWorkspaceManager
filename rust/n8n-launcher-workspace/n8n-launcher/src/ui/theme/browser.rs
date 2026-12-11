@@ -44,22 +44,22 @@ fn alpha_val(c: Color, alpha_val: f32) -> String {
 /// Returns the fully-resolved CSS string injected via CDP into every n8n page.
 pub fn editor_css() -> String {
     // --- Launcher palette (single source of truth) ---
-    let bg = hex(theme::BG);                 // #0B1020
-    let sidebar = hex(theme::SIDEBAR);       // #0E1424
-    let surface = hex(theme::SURFACE);       // #141B2E
+    let bg = hex(theme::BG); // #0B1020
+    let sidebar = hex(theme::SIDEBAR); // #0E1424
+    let surface = hex(theme::SURFACE); // #141B2E
     let surface_hover = hex(theme::SURFACE_HOVER); // #1B2440
-    let border = hex(theme::BORDER);         // #24304D
-    let text = hex(theme::TEXT);             // #E8ECF8
-    let muted = hex(theme::MUTED);           // #93A0BD
-    let accent = hex(theme::ACCENT);         // #7C6CF6
-    let accent2 = hex(theme::ACCENT_2);      // #A855F7
-    let success = hex(theme::SUCCESS);       // #34D399
-    let warning = hex(theme::WARNING);       // #FBBF24
-    let danger = hex(theme::DANGER);         // #F87171
+    let border = hex(theme::BORDER); // #24304D
+    let text = hex(theme::TEXT); // #E8ECF8
+    let muted = hex(theme::MUTED); // #93A0BD
+    let accent = hex(theme::ACCENT); // #7C6CF6
+    let accent2 = hex(theme::ACCENT_2); // #A855F7
+    let success = hex(theme::SUCCESS); // #34D399
+    let warning = hex(theme::WARNING); // #FBBF24
+    let danger = hex(theme::DANGER); // #F87171
 
     // --- Derived / intermediate tokens ---
-    let muted_dark = alpha(theme::MUTED, 0.6);        // for --color--neutral-600
-    let muted_light = alpha(theme::MUTED, 1.3);       // lighter, clamped in alpha()
+    let muted_dark = alpha(theme::MUTED, 0.6); // for --color--neutral-600
+    let muted_light = alpha(theme::MUTED, 1.3); // lighter, clamped in alpha()
     let text_muted = alpha_val(theme::TEXT, 0.7);
     let text_subtle = alpha_val(theme::TEXT, 0.5);
     let text_bright = alpha_val(theme::TEXT, 0.9);
@@ -69,7 +69,7 @@ pub fn editor_css() -> String {
 
     let success_dim = alpha(theme::SUCCESS, 0.7);
     let warning_dim = alpha(theme::WARNING, 0.7);
-    let danger_bright = alpha(theme::DANGER, 1.2);    // clamped in alpha()
+    let danger_bright = alpha(theme::DANGER, 1.2); // clamped in alpha()
     let danger_dim = alpha(theme::DANGER, 0.7);
 
     let border_alpha_10 = alpha_val(theme::BORDER, 0.1);
@@ -154,7 +154,10 @@ mod tests {
     fn css_has_important_and_body_selectors() {
         let css = editor_css();
         assert!(css.contains("!important"), "no !important");
-        assert!(css.contains("body[data-theme"), "body[data-theme selector missing");
+        assert!(
+            css.contains("body[data-theme"),
+            "body[data-theme selector missing"
+        );
         assert!(css.contains("color-scheme: dark"), "color-scheme missing");
     }
 

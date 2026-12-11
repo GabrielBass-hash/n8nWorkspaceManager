@@ -207,7 +207,10 @@ pub fn open_app_mode(
 /// Retourne la valeur de `GTK_THEME` à forcer sur Linux si l'utilisateur
 /// ne l'a pas déjà définie. `None` sur les autres plateformes.
 fn gtk_theme_for_platform() -> Option<String> {
-    gtk_theme_for(std::env::consts::OS, std::env::var_os("GTK_THEME").is_some())
+    gtk_theme_for(
+        std::env::consts::OS,
+        std::env::var_os("GTK_THEME").is_some(),
+    )
 }
 
 /// Décision pure, isolée de l'environnement pour être testable.
@@ -297,7 +300,10 @@ mod tests {
 
     #[test]
     fn test_gtk_theme_only_on_linux() {
-        assert_eq!(gtk_theme_for("linux", false), Some("Adwaita:dark".to_string()));
+        assert_eq!(
+            gtk_theme_for("linux", false),
+            Some("Adwaita:dark".to_string())
+        );
         assert_eq!(gtk_theme_for("linux", true), None);
         assert_eq!(gtk_theme_for("macos", false), None);
         assert_eq!(gtk_theme_for("windows", false), None);
