@@ -5,6 +5,8 @@ pub mod ci;
 pub mod close;
 pub mod dialogs;
 pub mod errors;
+pub mod integration_harness;
+pub mod integration_tests;
 pub mod manager;
 pub mod status;
 pub mod status_data;

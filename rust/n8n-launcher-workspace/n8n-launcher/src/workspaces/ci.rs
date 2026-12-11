@@ -38,6 +38,11 @@ pub const MANUAL_TRIGGER_TYPES: &[&str] = &[
 ];
 /// Types de déclencheurs planifiés.
 pub const SCHEDULE_TRIGGER_TYPES: &[&str] = &["n8n-nodes-base.scheduleTrigger"];
+/// Types de déclencheurs webhook/chat (n8n utilise des noms sans suffixe "Trigger").
+pub const WEBHOOK_TRIGGER_TYPES: &[&str] = &[
+    "n8n-nodes-base.webhook",
+    "@n8n/n8n-nodes-langchain.chatTrigger",
+];
 
 /// Fichiers JSON racine qui ne sont manifestement pas des exports de workflow.
 pub const ROOT_BLOCKLIST: &[&str] = &[
@@ -262,8 +267,16 @@ pub fn ci_status(workflows_dir: &Path, repo_path: Option<&str>, token: Option<&s
     status
 }
 
-/// Retourne True quand le type de node n8n est un déclencheur (le type se termine par Trigger).
+/// Retourne True quand le type de node n8n est un déclencheur connu.
 fn _is_trigger_type(node_type: &str) -> bool {
+    // Check known trigger type lists
+    if MANUAL_TRIGGER_TYPES.contains(&node_type)
+        || SCHEDULE_TRIGGER_TYPES.contains(&node_type)
+        || WEBHOOK_TRIGGER_TYPES.contains(&node_type)
+    {
+        return true;
+    }
+    // Fallback: check if type ends with "Trigger" (legacy convention)
     node_type
         .rsplit('.')
         .next()
