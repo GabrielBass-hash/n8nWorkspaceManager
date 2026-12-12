@@ -1,13 +1,24 @@
 //! Git operations for workspace workflow synchronization.
 //! Port de `src/n8n_launcher/git/manager.py`.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 // Identity used for launcher-created commits.
 pub const LAUNCHER_GIT_NAME: &str = "n8n-launcher";
 pub const LAUNCHER_GIT_EMAIL: &str = "n8n-launcher@local";
+
+// Carte des verrous git actifs par processus, pour rendre workspace_git_lock
+// réellement réentrant (appels imbriqués dans le même processus).
+static GIT_PROCESS_LOCKS: OnceLock<Mutex<HashMap<std::path::PathBuf, usize>>> =
+    OnceLock::new();
+
+fn git_process_locks() -> &'static Mutex<HashMap<std::path::PathBuf, usize>> {
+    GIT_PROCESS_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 // Lock file whose exclusive hold serializes git operations on one workspace.
 pub const GIT_LOCK_FILENAME: &str = ".n8n-launcher.git.lock";
@@ -102,8 +113,9 @@ fn run_git_no_check(args: &[&str], cwd: &Path, timeout_secs: u64) -> Result<Stri
 
 /// Serialize every git operation on *path*'s working tree.
 ///
-/// Re-entrant lock via FileLock. Si le verrou est déjà détenu par un autre
-/// processus, on attend jusqu'à *GIT_LOCK_TIMEOUT_SECS* secondes avant
+/// Réentrant au niveau du processus : des appels imbriqués dans le même
+/// processus n'acquièrent qu'une seule fois le verrou OS. Si le verrou est
+/// déjà détenu par un autre processus, on attend jusqu'à 10 secondes avant
 /// d'abandonner avec une erreur.
 pub fn workspace_git_lock<F, R>(path: &Path, f: F) -> Result<R, GitError>
 where
@@ -112,11 +124,29 @@ where
     if !git_is_repo(path) {
         return Ok(f());
     }
-    // Acquire OS lock for the duration of f().
     let lock_path = path.join(GIT_LOCK_FILENAME);
+
+    // Vérifier si ce processus détient déjà le lock (réentrance).
+    {
+        let locks = git_process_locks().lock().unwrap();
+        if locks.contains_key(&lock_path) {
+            let mut locks = git_process_locks().lock().unwrap();
+            *locks.get_mut(&lock_path).unwrap() += 1;
+            drop(locks);
+            let result = f();
+            let mut locks = git_process_locks().lock().unwrap();
+            let count = locks.get_mut(&lock_path).unwrap();
+            *count -= 1;
+            if *count == 0 {
+                locks.remove(&lock_path);
+            }
+            return Ok(result);
+        }
+    }
+
+    // Premier appel : acquérir le verrou OS.
     let mut lock = crate::core::filelock::FileLock::new(&lock_path);
 
-    // Tentatives répétées avec try_lock pour implémenter un timeout.
     let start = std::time::Instant::now();
     let timeout = Duration::from_secs(10);
     loop {
@@ -135,7 +165,24 @@ where
         }
     }
 
+    // Enregistrer ce verrou comme actif pour ce processus.
+    git_process_locks()
+        .lock()
+        .unwrap()
+        .insert(lock_path.clone(), 1);
+
     let result = f();
+
+    // Décrémenter et libérer si c'était le dernier détenteur.
+    {
+        let mut locks = git_process_locks().lock().unwrap();
+        let count = locks.get_mut(&lock_path).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            locks.remove(&lock_path);
+        }
+    }
+
     lock.release();
     Ok(result)
 }
