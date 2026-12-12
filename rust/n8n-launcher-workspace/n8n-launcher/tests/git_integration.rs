@@ -69,7 +69,7 @@ fn test_git_init_and_sync_cycle() {
     fs::write(wdir.join("file.txt"), "v1").unwrap();
     manager::git_add(&wdir, &[]);
     manager::git_commit(&wdir, "add file");
-    manager::git_push(&wdir, None);
+    let _ = manager::git_push(&wdir, None);
 
     // Le bare a HEAD->master (inexistant) et refs/heads/dev : pointez HEAD sur dev.
     let _ = Command::new("git")
@@ -101,7 +101,7 @@ fn test_git_clone_and_pull_new_repo_from_bare() {
     manager::git_add(&src, &[]);
     manager::git_commit(&src, "init");
     manager::git_add_remote(&src, "origin", &format!("{}", bare.display()));
-    manager::git_push(&src, None);
+    let _ = manager::git_push(&src, None);
     let _ = Command::new("git")
         .args(["symbolic-ref", "HEAD", "refs/heads/dev"])
         .current_dir(&bare)

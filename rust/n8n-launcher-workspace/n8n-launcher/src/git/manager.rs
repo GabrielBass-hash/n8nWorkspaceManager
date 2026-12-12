@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 // Identity used for launcher-created commits.
 pub const LAUNCHER_GIT_NAME: &str = "n8n-launcher";
@@ -41,7 +42,10 @@ impl From<std::io::Error> for GitError {
 }
 
 /// Run a git command and return the output.
-fn run_git(args: &[&str], cwd: &Path, check: bool, _timeout_secs: u64) -> Result<String, GitError> {
+///
+/// Le délai *timeout_secs* est appliqué : si la commande ne se termine pas
+/// dans ce délai, elle est tuée et une erreur est retournée.
+fn run_git(args: &[&str], cwd: &Path, check: bool, timeout_secs: u64) -> Result<String, GitError> {
     let mut cmd = Command::new("git");
     cmd.args(args);
     cmd.current_dir(cwd);
@@ -52,9 +56,32 @@ fn run_git(args: &[&str], cwd: &Path, check: bool, _timeout_secs: u64) -> Result
     cmd.env("GIT_ASKPASS", "");
     cmd.env("SSH_ASKPASS", "");
 
-    let output = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| GitError(format!("git is not installed or not found in PATH: {e}")))?;
+
+    // Attendre avec timeout
+    let start = std::time::Instant::now();
+    let output = loop {
+        match child.try_wait() {
+            Ok(Some(_status)) => {
+                let output = child.wait_with_output()
+                    .map_err(|e| GitError(format!("git wait output failed: {e}")))?;
+                break output;
+            }
+            Ok(None) => {
+                if start.elapsed().as_secs() >= timeout_secs {
+                    let _ = child.kill();
+                    let _ = child.wait_with_output();
+                    return Err(GitError(format!(
+                        "git command timed out after {timeout_secs}s"
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(GitError(format!("git wait error: {e}"))),
+        }
+    };
 
     if check && !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -69,27 +96,48 @@ fn run_git(args: &[&str], cwd: &Path, check: bool, _timeout_secs: u64) -> Result
 }
 
 /// Run a git command non-checking, returning the raw output.
-fn run_git_no_check(args: &[&str], cwd: &Path, _timeout_secs: u64) -> Result<String, GitError> {
-    run_git(args, cwd, false, _timeout_secs)
+fn run_git_no_check(args: &[&str], cwd: &Path, timeout_secs: u64) -> Result<String, GitError> {
+    run_git(args, cwd, false, timeout_secs)
 }
 
 /// Serialize every git operation on *path*'s working tree.
-/// Best-effort re-entrant lock via FileLock.
-pub fn workspace_git_lock<F, R>(path: &Path, f: F) -> R
+///
+/// Re-entrant lock via FileLock. Si le verrou est déjà détenu par un autre
+/// processus, on attend jusqu'à *GIT_LOCK_TIMEOUT_SECS* secondes avant
+/// d'abandonner avec une erreur.
+pub fn workspace_git_lock<F, R>(path: &Path, f: F) -> Result<R, GitError>
 where
     F: FnOnce() -> R,
 {
     if !git_is_repo(path) {
-        return f();
+        return Ok(f());
     }
     // Acquire OS lock for the duration of f().
     let lock_path = path.join(GIT_LOCK_FILENAME);
     let mut lock = crate::core::filelock::FileLock::new(&lock_path);
-    // Non-blocking acquire; if it fails, still proceed (best effort).
-    let _ = lock.acquire(false, false);
+
+    // Tentatives répétées avec try_lock pour implémenter un timeout.
+    let start = std::time::Instant::now();
+    let timeout = Duration::from_secs(10);
+    loop {
+        match lock.acquire(false, false) {
+            Ok(()) => break,
+            Err(_) => {
+                if start.elapsed() >= timeout {
+                    return Err(GitError(format!(
+                        "git lock on {} not acquired after {:?}",
+                        lock_path.display(),
+                        timeout
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
     let result = f();
     lock.release();
-    result
+    Ok(result)
 }
 
 /// Return True if *path* is inside a git repository.
@@ -351,23 +399,26 @@ pub fn git_commit(path: &Path, message: &str) -> bool {
 /// Quand *token* est fourni et que le remote est HTTPS, le jeton est inséré
 /// dans une URL jetable pour ce push seulement : il n'est jamais écrit dans
 /// la configuration git (le `remote_url` stocké reste propre).
-pub fn git_push(path: &Path, token: Option<&str>) {
+///
+/// Retourne une erreur si le push échoue.
+pub fn git_push(path: &Path, token: Option<&str>) -> Result<(), GitError> {
     if !git_has_remote(path) {
-        return;
+        return Ok(());
     }
     let branch = match git_current_branch(path) {
         Some(b) => b,
-        None => return,
+        None => return Ok(()),
     };
     let remote = match git_remote_url(path, None) {
         Some(url) => url,
-        None => return,
+        None => return Ok(()),
     };
     let target = token
         .filter(|_| remote.starts_with("https://"))
         .and_then(|t| tokenize_remote_url(&remote, t).ok())
         .unwrap_or(remote);
-    let _ = run_git(&["push", &target, &branch], path, true, 30);
+    run_git(&["push", &target, &branch], path, true, 30)?;
+    Ok(())
 }
 
 /// Return True if the repo has commits not yet pushed to any remote.
@@ -399,14 +450,16 @@ pub fn git_ssh_env(key_path: &str, port: Option<u16>) -> std::collections::HashM
 }
 
 /// Push *src* to *dst* on *remote* with an explicit refspec.
+///
+/// Retourne une erreur si le push échoue ou si le délai est dépassé.
 pub fn git_push_ref(
     path: &Path,
     remote: &str,
     src: &str,
     dst: &str,
     env: Option<&std::collections::HashMap<String, String>>,
-    _timeout: u64,
-) {
+    timeout: u64,
+) -> Result<(), GitError> {
     let mut cmd = Command::new("git");
     cmd.arg("push");
     cmd.arg(remote);
@@ -419,7 +472,32 @@ pub fn git_push_ref(
             cmd.env(k, v);
         }
     }
-    let _ = cmd.spawn().and_then(|mut child| child.wait());
+    let mut child = cmd.spawn().map_err(|e| GitError(format!("git push spawn failed: {e}")))?;
+
+    // Attendre avec timeout
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let output = child.wait_with_output()
+                    .map_err(|e| GitError(format!("git push wait output failed: {e}")))?;
+                if !status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    return Err(GitError(format!("git push {src}:{dst} to {remote} failed: {stderr}")));
+                }
+                return Ok(());
+            }
+            Ok(None) => {
+                if start.elapsed().as_secs() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait_with_output();
+                    return Err(GitError(format!("git push timed out after {timeout}s")));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(GitError(format!("git push wait error: {e}"))),
+        }
+    }
 }
 
 /// Seed a freshly created remote with the current branch, authenticating once.
@@ -539,7 +617,7 @@ pub fn ensure_workspace_branch(path: &Path, branch: &str) -> Option<String> {
     // Create new branch
     let _ = run_git(&["checkout", "-b", branch], path, true, 30);
     if git_has_remote(path) {
-        git_push(path, None);
+        let _ = git_push(path, None);
     }
     Some(branch.to_string())
 }

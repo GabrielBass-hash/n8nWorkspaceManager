@@ -1322,56 +1322,65 @@ impl WorkspaceManager {
 
         // wait for n8n
         let base_url = format!("http://localhost:{}", ws.port);
-        crate::n8n::owner::wait_for_n8n(&base_url, 60, 2).map_err(|e| e.to_string())?;
+        crate::n8n::owner::wait_for_n8n(&base_url, 60, 2)
+            .map_err(|e| {
+                // Remettre en état arrêté si n8n ne démarre pas
+                let _ = self.set_state(&ws.id, WorkspaceState::STOPPED);
+                e.to_string()
+            })?;
 
         // owner bootstrap
-        let mut api_key: Option<String> = None;
         let config = self.store.load().map_err(|e| e.to_string())?;
         let owner_setup = crate::n8n::owner::OwnerSetup::new(30).map_err(|e| e.to_string())?;
-        let creds = owner_setup.bootstrap(
+        let api_key = match owner_setup.bootstrap(
             &base_url,
             &config.owner_email,
             &config.owner_password,
             "Launcher",
             "Owner",
             60,
-        );
-        if let Ok(c) = creds {
-            api_key = Some(c.api_key);
-        }
+        ) {
+            Ok(c) => Some(c.api_key),
+            Err(_) => {
+                // Impossible de démarrer sans clé API : le workspace n'est pas
+                // utilisable. On le marque en erreur.
+                let _ = self.set_state(&ws.id, WorkspaceState::ERROR);
+                return Err(
+                    "n8n owner bootstrap échoué : impossible d'obtenir une clé API".to_string(),
+                );
+            }
+        };
 
         // save api key
-        if let Some(key) = &api_key {
-            let key = key.clone();
-            let id = ws.id.clone();
-            let _ = self.store.mutate(|config: &mut AppConfig| {
-                if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == id) {
-                    w.api_key = Some(key.clone());
-                    w.state = WorkspaceState::RUNNING;
-                }
-            });
-        } else {
-            self.set_state(&ws.id, WorkspaceState::RUNNING)?;
-        }
+        let api_key_str = api_key.as_deref().unwrap();
+        let id = ws.id.clone();
+        let _ = self.store.mutate(|config: &mut AppConfig| {
+            if let Some(w) = config.workspaces.iter_mut().find(|w| w.id == id) {
+                w.api_key = Some(api_key_str.to_string());
+                w.state = WorkspaceState::RUNNING;
+            }
+        });
 
         // ensure db credentials (best effort)
-        if let Some(key) = &api_key {
-            let ws2 = self.find(&ws.id).unwrap_or(ws.clone());
-            self._ensure_db_credentials(&ws2, key);
+        let ws2 = self.find(&ws.id).unwrap_or(ws.clone());
+        let _ = self._ensure_db_credentials(&ws2, api_key_str);
+
+        // apply pending migrations (best effort) if managed DB
+        let ws3 = self.find(&ws.id).unwrap_or(ws.clone());
+        if ws3.db.mode == crate::core::models::DbMode::MANAGED {
+            let _ = self.run_migration(&ws3);
         }
 
         // git pull (best effort)
         let _ = self.sync_git_find(&ws.id, false);
 
         // import workflows (best effort) — pipelines dir + root, like Python
-        if let Some(key) = &api_key {
-            let client = crate::n8n::api::N8nApiClient::new(&base_url, key, 30)
-                .map_err(|e| e.to_string())?;
-            let pipelines_dir = ws.workflows_dir.join("n8nPipelines");
-            let _ = std::fs::create_dir_all(&pipelines_dir);
-            let _ = crate::n8n::workflows::import_all(&client, &pipelines_dir);
-            let _ = crate::n8n::workflows::import_all(&client, &ws.workflows_dir);
-        }
+        let client = crate::n8n::api::N8nApiClient::new(&base_url, api_key_str, 30)
+            .map_err(|e| e.to_string())?;
+        let pipelines_dir = ws.workflows_dir.join("n8nPipelines");
+        let _ = std::fs::create_dir_all(&pipelines_dir);
+        let _ = crate::n8n::workflows::import_all(&client, &pipelines_dir);
+        let _ = crate::n8n::workflows::import_all(&client, &ws.workflows_dir);
 
         let updated = self.find(&ws.id)?;
         self.notify_workspace_changed(&updated);
@@ -1483,10 +1492,11 @@ impl WorkspaceManager {
         crate::git::manager::git_add(dir, &["."]);
         let committed = crate::git::manager::git_commit(dir, message);
         if push && committed {
-            // best effort : le jeton ne sert qu'à cette commande et n'est
-            // jamais écrit dans `.git/config`.
+            // le jeton ne sert qu'à cette commande et n'est jamais écrit
+            // dans `.git/config`.
             let token = self.resolve_git_token();
-            crate::git::manager::git_push(dir, token.as_deref());
+            crate::git::manager::git_push(dir, token.as_deref())
+                .map_err(|e| format!("git push échoué : {e}"))?;
         }
         Ok(committed)
     }
@@ -1958,13 +1968,15 @@ impl WorkspaceManager {
         let secrets_json = serde_json::to_string_pretty(&document).unwrap_or_default();
         // secrets.json part par SCP (sous-processus) : le contenu ne transite
         // pas sur stdin SSH et reste hors de la mémoire du shell distant.
-        if let Ok(mut tmp) = tempfile::NamedTempFile::new() {
-            use std::io::Write as _;
-            if tmp.write_all(secrets_json.as_bytes()).is_ok() && tmp.flush().is_ok() {
-                let _ = crate::remote::ssh::scp_server(&server, tmp.path(), &secrets_path);
-            }
-        }
-        let _ = crate::remote::ssh::chmod_remote(&server, &secrets_path, "600");
+        let mut tmp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+        use std::io::Write as _;
+        tmp.write_all(secrets_json.as_bytes())
+            .map_err(|e| e.to_string())?;
+        tmp.flush().map_err(|e| e.to_string())?;
+        crate::remote::ssh::scp_server(&server, tmp.path(), &secrets_path)
+            .map_err(|e| format!("SCP des secrets vers le serveur échoué : {e}"))?;
+        crate::remote::ssh::chmod_remote(&server, &secrets_path, "600")
+            .map_err(|e| format!("chmod des secrets distant échoué : {e}"))?;
 
         // git push dev -> main
         let env = if let Some(key) = &server.key_path {
@@ -1987,7 +1999,8 @@ impl WorkspaceManager {
             "main",
             env.as_ref(),
             300,
-        );
+        )
+        .map_err(|e| format!("git push vers le serveur échoué : {e}"))?;
 
         // poll deploy marker
         let (status, marker) = self._poll_deploy(&server, &workspace.id, &expected_sha);

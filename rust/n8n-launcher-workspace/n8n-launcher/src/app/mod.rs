@@ -837,7 +837,8 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                     .git_init_workspace(&ws, Some(&remote_url))
                     .map_err(WorkspaceOpError::Other)?;
                 // Push
-                crate::git::manager::git_push(&ws.workflows_dir, Some(&token));
+                crate::git::manager::git_push(&ws.workflows_dir, Some(&token))
+                    .map_err(|e| WorkspaceOpError::Other(format!("git push échoué : {e}")))?;
                 Ok(())
             });
         }

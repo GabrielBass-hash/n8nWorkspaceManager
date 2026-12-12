@@ -120,14 +120,14 @@ mod git_tests {
 
             // Appel imbriqué (simule push dans même lock)
             let inner_result = workspace_git_lock(&wdir, || {
-                git_push(&wdir, None);
+                let _ = git_push(&wdir, None);
                 true
-            });
+            }).unwrap();
 
             assert!(committed);
             assert!(inner_result);
             42
-        });
+        }).unwrap();
 
         assert_eq!(result, 42);
         assert!(git_has_remote(&wdir));

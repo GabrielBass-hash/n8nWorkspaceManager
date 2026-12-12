@@ -2,6 +2,7 @@
 //! Rust rewrite. CLI/ GUI entry point.
 
 #![allow(clippy::all)]
+#![allow(unused_must_use)]
 
 pub mod app;
 pub mod core;

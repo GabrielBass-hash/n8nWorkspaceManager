@@ -5,10 +5,13 @@
 # workflow upsert + activation. Runs on the server from the post-receive hook.
 # Stdlib only.
 
+import glob
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -341,6 +344,92 @@ def sync_credentials(http, secrets):
     return id_map
 
 
+def apply_migrations(secrets):
+    """Applique les migrations SQL du dossier db/migrations/ sur la base
+    de données distante via docker compose exec psql."""
+    import subprocess
+    import glob
+    import os
+    import tempfile
+
+    migrations_dir = os.path.join(CHECKOUT, "db", "migrations")
+    if not os.path.isdir(migrations_dir):
+        progress("pas de dossier db/migrations/, aucune migration à appliquer")
+        return
+
+    migration_files = sorted(glob.glob(os.path.join(migrations_dir, "*.sql")))
+    if not migration_files:
+        progress("aucun fichier de migration SQL trouvé")
+        return
+
+    # Trouver les credentials Postgres depuis secrets
+    db_cred = None
+    for secret in secrets.get("credentials", []):
+        if secret.get("type") == "postgres":
+            db_cred = secret.get("data", {})
+            break
+
+    if not db_cred:
+        progress("aucun credential Postgres trouvé, migrations ignorées")
+        return
+
+    database = db_cred.get("database", "data")
+    user = db_cred.get("user", "n8ndata")
+
+    progress("application des migrations en attente...")
+
+    for mf in migration_files:
+        fname = os.path.basename(mf)
+        with open(mf, "r", encoding="utf-8") as fh:
+            sql = fh.read()
+
+        # Script SQL : table de suivi + migration
+        full_sql = (
+            "CREATE TABLE IF NOT EXISTS public.schema_migrations ("
+            "filename text PRIMARY KEY, "
+            "applied_at timestamptz NOT NULL DEFAULT now());\n"
+            "INSERT INTO public.schema_migrations(filename) VALUES ('{fname}') "
+            "ON CONFLICT (filename) DO NOTHING;\n"
+            "{sql}\n"
+        ).format(fname=fname, sql=sql)
+
+        # Écrire dans un fichier temporaire et exécuter via docker compose exec
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".sql", delete=False
+        ) as tf:
+            tf.write(full_sql)
+            tf_path = tf.name
+
+        try:
+            compose_file = os.path.join(CHECKOUT, "compose.yml")
+            result = subprocess.run(
+                [
+                    "docker", "compose", "-f", compose_file,
+                    "exec", "-T", "db",
+                    "psql", "-U", user, "-d", database,
+                    "-v", "ON_ERROR_STOP=1", "-f", tf_path,
+                ],
+                capture_output=True, text=True, timeout=120,
+            )
+            if result.returncode != 0:
+                err = result.stderr.strip()
+                if "already exists" in err or "duplicate" in err.lower():
+                    progress("migration %s déjà présente (ignorée)" % fname)
+                elif "schema_migrations" in err and "INSERT" in err:
+                    # Déjà appliquée via ON CONFLICT
+                    progress("migration %s déjà appliquée" % fname)
+                else:
+                    progress("migration %s échouée: %s" % (fname, err[:300]))
+            else:
+                progress("migration %s appliquée" % fname)
+        except subprocess.TimeoutExpired:
+            progress("migration %s timeout" % fname)
+        except Exception as exc:
+            progress("migration %s erreur: %s" % (fname, exc))
+        finally:
+            os.unlink(tf_path)
+
+
 # The public API activates with a key n8n may refuse for the very workflow the
 # deploy just imported, so the owner session is the primary route. It only works
 # once n8n has linked the workflow to the session user's project, hence the
@@ -532,6 +621,7 @@ def main():
     ensure_owner(http, secrets["owner_email"], secrets["owner_password"])
     ensure_api_key(http)
     id_map = sync_credentials(http, secrets)
+    apply_migrations(secrets)
 
     def relogin():
         login(http, secrets["owner_email"], secrets["owner_password"])
