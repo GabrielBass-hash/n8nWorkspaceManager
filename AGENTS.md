@@ -117,3 +117,19 @@ un no-op (les événements de session et les actions UI sont, eux, persistés) ;
 est inutilisé et lit un dossier inexistant ; aucun packaging `.dmg`/AppImage
 (`scripts/build.sh` copie seulement le binaire). Détails dans
 `docs/architecture.md` §Lacunes.
+
+## TDD — Obligatoire sur `dev`
+
+Chaque modification de code suit le cycle **Red → Green → Refactor** :
+
+1. **Red** — Écrire un test qui échoue d'abord (`cargo test` rouge).
+2. **Green** — Écrire le code minimum pour le faire passer.
+3. **Refactor** — Nettoyer tout en gardant les tests verts.
+
+**Règle d'or :** jamais d'implémentation sans test d'abord.  
+Chaque nouvel item public (`pub fn`, `pub struct`, `pub enum`, `pub trait`) doit porter son test unitaire dans le même fichier, sous `#[cfg(test)] mod tests`. Un test d'intégration dans `tests/` est préférable seulement quand il exerce plusieurs modules.
+
+Commandes utiles :
+- `cd rust/n8n-launcher-workspace && cargo test --workspace --all-features` — lance tous les tests
+- `cd rust/n8n-launcher-workspace && cargo test <nom_test>` — un test seul par nom
+
