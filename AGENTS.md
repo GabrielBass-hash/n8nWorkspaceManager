@@ -140,6 +140,13 @@ Each workspace is rendered as a **multi-face card**:
   Configuration happens *inside* the face — the user never leaves the card.
 - **Back**: explicit button (+ Escape) to return to the front face. Flip is
   **explicit**, never hover-only, and flip state is **local per card**.
+- **Fixed size on flip**: a card keeps the same dimensions whatever face is
+  shown. Flipping must **not** resize the card — the front face, every aspect
+  face, and the back all share one fixed width/height (plus identical padding,
+  border and radius), so there is **no layout jump** when the user flips.
+- **Frozen card design**: the card design (size, spacing, borders, colors,
+  font sizes, aspect-button row) is locked. Do not change it without updating
+  this section; every aspect face must reuse the same card shell.
 
 ### 3. Aspect faces are state-driven, multi-step if needed
 
