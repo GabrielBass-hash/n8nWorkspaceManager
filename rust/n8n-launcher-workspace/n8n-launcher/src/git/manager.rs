@@ -13,8 +13,7 @@ pub const LAUNCHER_GIT_EMAIL: &str = "n8n-launcher@local";
 
 // Carte des verrous git actifs par processus, pour rendre workspace_git_lock
 // réellement réentrant (appels imbriqués dans le même processus).
-static GIT_PROCESS_LOCKS: OnceLock<Mutex<HashMap<std::path::PathBuf, usize>>> =
-    OnceLock::new();
+static GIT_PROCESS_LOCKS: OnceLock<Mutex<HashMap<std::path::PathBuf, usize>>> = OnceLock::new();
 
 fn git_process_locks() -> &'static Mutex<HashMap<std::path::PathBuf, usize>> {
     GIT_PROCESS_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -76,7 +75,8 @@ fn run_git(args: &[&str], cwd: &Path, check: bool, timeout_secs: u64) -> Result<
     let output = loop {
         match child.try_wait() {
             Ok(Some(_status)) => {
-                let output = child.wait_with_output()
+                let output = child
+                    .wait_with_output()
                     .map_err(|e| GitError(format!("git wait output failed: {e}")))?;
                 break output;
             }
@@ -128,9 +128,8 @@ where
 
     // Vérifier si ce processus détient déjà le lock (réentrance).
     {
-        let locks = git_process_locks().lock().unwrap();
+        let mut locks = git_process_locks().lock().unwrap();
         if locks.contains_key(&lock_path) {
-            let mut locks = git_process_locks().lock().unwrap();
             *locks.get_mut(&lock_path).unwrap() += 1;
             drop(locks);
             let result = f();
@@ -525,18 +524,23 @@ pub fn git_push_ref(
             cmd.env(k, v);
         }
     }
-    let mut child = cmd.spawn().map_err(|e| GitError(format!("git push spawn failed: {e}")))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| GitError(format!("git push spawn failed: {e}")))?;
 
     // Attendre avec timeout
     let start = std::time::Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let output = child.wait_with_output()
+                let output = child
+                    .wait_with_output()
                     .map_err(|e| GitError(format!("git push wait output failed: {e}")))?;
                 if !status.success() {
                     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                    return Err(GitError(format!("git push {src}:{dst} to {remote} failed: {stderr}")));
+                    return Err(GitError(format!(
+                        "git push {src}:{dst} to {remote} failed: {stderr}"
+                    )));
                 }
                 return Ok(());
             }

@@ -19,8 +19,8 @@ use std::time::Duration;
 mod tests {
     use super::*;
     use crate::core::models::{AppConfig, DbConfig, DbMode, Workspace, WorkspaceState};
-    use crate::test_support::MockN8nServer;
     use crate::test_manager;
+    use crate::test_support::MockN8nServer;
     use std::collections::HashMap;
     use std::path::Path;
 
@@ -1115,12 +1115,11 @@ impl WorkspaceManager {
 
         // wait for n8n
         let base_url = format!("http://localhost:{}", ws.port);
-        crate::n8n::owner::wait_for_n8n(&base_url, 60, 2)
-            .map_err(|e| {
-                // Remettre en état arrêté si n8n ne démarre pas
-                let _ = self.set_state(&ws.id, WorkspaceState::STOPPED);
-                e.to_string()
-            })?;
+        crate::n8n::owner::wait_for_n8n(&base_url, 60, 2).map_err(|e| {
+            // Remettre en état arrêté si n8n ne démarre pas
+            let _ = self.set_state(&ws.id, WorkspaceState::STOPPED);
+            e.to_string()
+        })?;
 
         // owner bootstrap
         let config = self.store.load().map_err(|e| e.to_string())?;
@@ -1871,14 +1870,16 @@ impl WorkspaceManager {
                 compose, project, lines
             );
             crate::remote::ssh::ssh_run(&server, &cmd).unwrap_or_default()
-        }).unwrap_or_default()
+        })
+        .unwrap_or_default()
     }
 
     pub fn server_deploy_status(&self, workspace_id: &str) -> String {
         self.with_server_config(workspace_id, |_ws, server| {
             let path = crate::remote::deploy::marker_path(&server, Some(&_ws.id));
             crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default()
-        }).unwrap_or_default()
+        })
+        .unwrap_or_default()
     }
 
     /// Statut d'exécution distant : lit le marqueur ``last-deploy.json`` par SSH
@@ -1891,8 +1892,8 @@ impl WorkspaceManager {
     pub fn server_execution_status(&self, workspace_id: &str) -> String {
         self.with_server_config(workspace_id, |_ws, server| {
             let path = crate::remote::deploy::marker_path(&server, Some(&_ws.id));
-            let output =
-                crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default();
+            let output = crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path))
+                .unwrap_or_default();
             let marker: serde_json::Value =
                 serde_json::from_str(output.trim()).unwrap_or(serde_json::json!({}));
             let status = marker.get("status").and_then(|v| v.as_str()).unwrap_or("");
@@ -1908,7 +1909,8 @@ impl WorkspaceManager {
                 "finished": finished,
             }))
             .unwrap_or_default()
-        }).unwrap_or_default()
+        })
+        .unwrap_or_default()
     }
 
     /// Statut agrégé du serveur distant pour un workspace : santé, dernier
@@ -2244,8 +2246,8 @@ mod assert_send_tests {
 mod git_sync_tests {
     use super::*;
     use crate::git::manager::{git_add, git_add_remote, git_commit, git_init, git_remote_url};
-    use crate::test_support::test_fixtures::{make_bare_repo, make_manager, ws_with_dir};
     use crate::test_manager;
+    use crate::test_support::test_fixtures::{make_bare_repo, make_manager, ws_with_dir};
     use std::fs;
     use tempfile::tempdir;
 

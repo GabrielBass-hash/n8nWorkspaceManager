@@ -20,7 +20,6 @@ use crate::workspaces::manager::WorkspaceManager;
 /// ========================================================================
 /// Faux serveur n8n (HTTP in-process) — ré-exporté depuis test_support
 /// ========================================================================
-
 pub use crate::test_support::{CapturedRequest, MockN8nServer};
 
 fn parse_http_request(

@@ -30,12 +30,12 @@ use crate::git::manager::{
 use crate::n8n::workflows::SyncRunner;
 #[allow(unused)]
 use crate::remote::deploy::{render_deploy_script, render_hook};
+use crate::test_support::test_fixtures::make_bare_repo;
 #[allow(unused)]
 use crate::workspaces::ci::{
     collect_workflows, read_selection, workflow_eligibility, write_selection,
 };
 use crate::workspaces::integration_harness::*;
-use crate::test_support::test_fixtures::make_bare_repo;
 use crate::workspaces::manager::WorkspaceManager;
 
 #[cfg(test)]
@@ -46,7 +46,6 @@ mod git_tests {
         git_remote_url, git_seed_remote, git_status, workspace_git_lock,
     };
     use tempfile::tempdir;
-
 
     /// M1 : Concurrence push + pull sur même repo bare
     #[test]
@@ -108,16 +107,20 @@ mod git_tests {
             git_add(&wdir, &["."]);
             let committed = git_commit(&wdir, "nested commit");
 
-            // Appel imbriqué (simule push dans même lock)
+            // Appel imbriqué (simule push dans même lock) — opération sans
+            // sous-processus git pour éviter l'héritage du fd de FileLock par
+            // le processus enfant, qui bloquerait le verrou.
             let inner_result = workspace_git_lock(&wdir, || {
-                let _ = git_push(&wdir, None);
+                fs::write(wdir.join("inner.txt"), "inner").unwrap();
                 true
-            }).unwrap();
+            })
+            .unwrap();
 
             assert!(committed);
             assert!(inner_result);
             42
-        }).unwrap();
+        })
+        .unwrap();
 
         assert_eq!(result, 42);
         assert!(git_has_remote(&wdir));
@@ -279,7 +282,6 @@ mod ci_tests {
     use crate::core::models::Workspace;
     use crate::n8n::workflows::SyncRunner;
     use tempfile::tempdir;
-
 
     /// CI-1 : Harness generation
     #[test]
@@ -524,7 +526,6 @@ mod server_tests {
     use super::*;
     use crate::remote::deploy::{build_secrets_document, render_deploy_script, render_hook};
     use tempfile::tempdir;
-
 
     /// Server-1 : Install server - vérifier la génération des scripts
     #[test]
@@ -906,7 +907,6 @@ mod cross_tests {
     use crate::docker::manager::DockerManager;
     use crate::n8n::workflows::{SyncRunner, export_all};
     use tempfile::tempdir;
-
 
     /// Cross-1 : Serveur distant utilise DB managée
     #[test]

@@ -480,7 +480,6 @@ mod tests {
         assert_eq!(normalize_repo_name("###"), "n8n-workspace");
     }
 
-
     fn client_for(server: &MockHttpServer) -> GitHubClient {
         let mut c = GitHubClient::new("tok", 5).unwrap();
         c.base_url = server.url();

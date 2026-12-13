@@ -5,7 +5,9 @@
 //! These tests exercise the real `ConfigStore` and the real git binary.
 
 use n8n_launcher::core::models::{AppConfig, DbConfig, DbMode, Workspace};
-use n8n_launcher::test_support::test_fixtures::{integration_make_manager, integration_seed_git_workspace};
+use n8n_launcher::test_support::test_fixtures::{
+    integration_make_manager, integration_seed_git_workspace,
+};
 use tempfile::tempdir;
 
 #[test]

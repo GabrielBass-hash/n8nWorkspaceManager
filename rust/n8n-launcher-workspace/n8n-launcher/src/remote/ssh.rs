@@ -373,11 +373,7 @@ mod tests {
         )
         .unwrap();
         let scp = bin.join("scp");
-        std::fs::write(
-            &scp,
-            format!("#!/bin/sh\nexit {}\n", exit_code),
-        )
-        .unwrap();
+        std::fs::write(&scp, format!("#!/bin/sh\nexit {}\n", exit_code)).unwrap();
 
         #[cfg(unix)]
         {

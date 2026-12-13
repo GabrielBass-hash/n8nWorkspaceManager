@@ -52,10 +52,7 @@ impl MockN8nServer {
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let routes = Arc::new(Mutex::new(
-            routes
-                .into_iter()
-                .map(|(k, v)| (k, (200, v)))
-                .collect(),
+            routes.into_iter().map(|(k, v)| (k, (200, v))).collect(),
         ));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -242,11 +239,12 @@ impl MockHttpServer {
                                 .and_then(|s| s.lines().next())
                                 .and_then(|l| l.split_whitespace().nth(1))
                                 .unwrap_or("/");
-                            let (status, body) =
-                                routes.lock().unwrap().get(path).cloned().unwrap_or((
-                                    404,
-                                    r#"{"message":"not found"}"#.to_string(),
-                                ));
+                            let (status, body) = routes
+                                .lock()
+                                .unwrap()
+                                .get(path)
+                                .cloned()
+                                .unwrap_or((404, r#"{"message":"not found"}"#.to_string()));
                             let resp = format!(
                                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                                 body.len(),
@@ -272,12 +270,7 @@ impl MockHttpServer {
 
     /// Constructeur pratique à partir de `chemin -> corps` (tout en 200).
     pub fn new_routes(routes: HashMap<String, String>) -> Self {
-        Self::new(
-            routes
-                .into_iter()
-                .map(|(k, v)| (k, (200, v)))
-                .collect(),
-        )
+        Self::new(routes.into_iter().map(|(k, v)| (k, (200, v))).collect())
     }
 
     pub fn url(&self) -> String {
