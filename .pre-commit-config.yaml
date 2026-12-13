@@ -42,3 +42,13 @@ repos:
         language: system
         args: ["-c", "cd rust/n8n-launcher-workspace && cargo machete"]
         files: Cargo\.toml$
+
+  - repo: local
+    hooks:
+      - id: jscpd
+        name: jscpd duplicate detection (seuil 5%)
+        entry: sh
+        language: system
+        args: ["-c", "cd rust/n8n-launcher-workspace && npx jscpd ./n8n-launcher/src --min-lines 5 --threshold 5"]
+        files: \.rs$
+        pass_filenames: false

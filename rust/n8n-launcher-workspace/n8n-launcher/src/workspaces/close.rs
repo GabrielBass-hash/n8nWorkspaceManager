@@ -172,92 +172,14 @@ mod tests {
     use std::collections::HashMap;
     #[cfg(unix)]
     use std::fs::Permissions;
-    use std::io::{Read, Write};
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     // =========================================================================
-    // Faux serveur HTTP n8n pour les tests de CloseSequence.
+    // Faux serveur HTTP n8n — ré-exporté depuis test_support
     // =========================================================================
 
-    struct MockN8nServer {
-        _thread: Option<std::thread::JoinHandle<()>>,
-        _stop: Arc<AtomicBool>,
-        port: u16,
-    }
-
-    impl MockN8nServer {
-        fn new(routes: HashMap<String, String>) -> Self {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = listener.local_addr().unwrap().port();
-            listener.set_nonblocking(true).unwrap();
-            let routes = Arc::new(Mutex::new(routes));
-            let stop = Arc::new(AtomicBool::new(false));
-            let thread = {
-                let routes = routes.clone();
-                let stop = stop.clone();
-                std::thread::spawn(move || {
-                    loop {
-                        if stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        match listener.accept() {
-                            Ok((mut stream, _)) => {
-                                let _ = stream.set_nonblocking(false);
-                                let routes = routes.clone();
-                                std::thread::spawn(move || {
-                                    let mut buf = [0u8; 4096];
-                                    let _ = stream.read(&mut buf);
-                                    let path = std::str::from_utf8(&buf)
-                                        .ok()
-                                        .and_then(|s| s.lines().next())
-                                        .and_then(|l| l.split_whitespace().nth(1))
-                                        .unwrap_or("/");
-                                    let body =
-                                        routes.lock().unwrap().get(path).cloned().unwrap_or_else(
-                                            || "{\"error\":\"not found\"}".to_string(),
-                                        );
-                                    let status = if routes.lock().unwrap().contains_key(path) {
-                                        "200 OK"
-                                    } else {
-                                        "404 Not Found"
-                                    };
-                                    let resp = format!(
-                                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                                        body.len(),
-                                        body
-                                    );
-                                    let _ = stream.write_all(resp.as_bytes());
-                                });
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                                std::thread::sleep(Duration::from_millis(10));
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                })
-            };
-            Self {
-                _thread: Some(thread),
-                _stop: stop,
-                port,
-            }
-        }
-
-        fn port(&self) -> u16 {
-            self.port
-        }
-    }
-
-    impl Drop for MockN8nServer {
-        fn drop(&mut self) {
-            self._stop.store(true, Ordering::SeqCst);
-        }
-    }
+    use crate::test_support::MockN8nServer;
 
     #[test]
     fn test_close_hooks_default() {
@@ -325,7 +247,7 @@ mod tests {
     #[test]
     fn test_close_sequence_running_workspace_exports_then_stops() {
         // Instance n8n distante avec un workflow.
-        let server = MockN8nServer::new(HashMap::from([
+        let server = MockN8nServer::new_routes(HashMap::from([
             (
                 "/workflows".to_string(),
                 r#"{"data":[{"id":"w1","name":"Close Wf"}]}"#.to_string(),

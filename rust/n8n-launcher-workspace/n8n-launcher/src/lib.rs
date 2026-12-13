@@ -14,6 +14,7 @@ pub mod monitoring;
 pub mod n8n;
 pub mod platform;
 pub mod remote;
+pub mod test_support;
 pub mod ui;
 pub mod workspaces;
 

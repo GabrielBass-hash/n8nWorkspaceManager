@@ -140,9 +140,6 @@ impl EventStore {
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         _add_time_filters(&mut clauses, &mut params, since, until);
 
-        let mut connection = self.connection.lock().unwrap();
-        let connection = connection.as_mut().ok_or(StoreError::Closed)?;
-
         let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events"
             .to_string();
         if !clauses.is_empty() {
@@ -154,6 +151,20 @@ impl EventStore {
             sql.push_str(" LIMIT ?1");
             params.push(Box::new(limit));
         }
+
+        self.query_events_sql(sql, params)
+    }
+
+    /// Exécute une requête SQL construite contre la table ``events`` et retourne
+    /// les lignes mappées en ``Event``. Factorise le code commun de
+    /// ``read_events`` et ``search_events`` (verrou, préparation, itération).
+    fn query_events_sql(
+        &self,
+        sql: String,
+        params: Vec<Box<dyn rusqlite::ToSql>>,
+    ) -> Result<Vec<Event>, StoreError> {
+        let mut connection = self.connection.lock().unwrap();
+        let connection = connection.as_mut().ok_or(StoreError::Closed)?;
 
         let mut stmt = connection.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(params), _row_to_event)?;
@@ -223,9 +234,6 @@ impl EventStore {
         }
         _add_time_filters(&mut clauses, &mut params, since, until);
 
-        let mut connection = self.connection.lock().unwrap();
-        let connection = connection.as_mut().ok_or(StoreError::Closed)?;
-
         let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events"
             .to_string();
         if !clauses.is_empty() {
@@ -238,14 +246,7 @@ impl EventStore {
             params.push(Box::new(limit));
         }
 
-        let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(params), _row_to_event)?;
-        let mut events = Vec::new();
-        for row in rows {
-            events.push(row?);
-        }
-        drop(stmt);
-        Ok(events)
+        self.query_events_sql(sql, params)
     }
 
     /// Écrit les événements correspondants sous forme de tableau JSON et retourne le nombre de lignes.

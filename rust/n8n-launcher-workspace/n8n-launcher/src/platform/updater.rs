@@ -318,33 +318,9 @@ pub fn download_asset_in(
 ) -> Result<(), UpdateError> {
     download_asset(url, dest, client, expected_size, progress)
 }
-/// Alias injectable pour les tests HTTP (download).
-pub fn download_asset_with_client(
-    url: &str,
-    dest: &Path,
-    client: Option<Client>,
-    expected_size: Option<u64>,
-    progress: Option<&dyn Fn(u64)>,
-) -> Result<(), UpdateError> {
-    download_asset(url, dest, client, expected_size, progress)
-}
-/// Alias injectable pour les tests HTTP (download).
-pub fn download_asset_with_session(
-    url: &str,
-    dest: &Path,
-    client: Option<Client>,
-    expected_size: Option<u64>,
-    progress: Option<&dyn Fn(u64)>,
-) -> Result<(), UpdateError> {
-    download_asset(url, dest, client, expected_size, progress)
-}
 
 /// Alias injectable pour la cible d'installation.
 pub fn install_target_with(executable: &Path, system: &str, frozen: bool) -> Option<PathBuf> {
-    install_target_in(executable, system, frozen)
-}
-/// Alias injectable pour la cible d'installation.
-pub fn install_target_for(executable: &Path, system: &str, frozen: bool) -> Option<PathBuf> {
     install_target_in(executable, system, frozen)
 }
 

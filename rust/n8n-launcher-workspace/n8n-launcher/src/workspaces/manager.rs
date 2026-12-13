@@ -19,93 +19,13 @@ use std::time::Duration;
 mod tests {
     use super::*;
     use crate::core::models::{AppConfig, DbConfig, DbMode, Workspace, WorkspaceState};
+    use crate::test_support::MockN8nServer;
     use std::collections::HashMap;
-    use std::io::{Read, Write};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     // =========================================================================
     // Faux serveur HTTP n8n pour les tests d'intégration du manager.
-    // Répond à GET /workflows et GET /workflows/:id.
     // =========================================================================
-
-    struct MockN8nServer {
-        _thread: Option<std::thread::JoinHandle<()>>,
-        _stop: Arc<AtomicBool>,
-        port: u16,
-    }
-
-    impl MockN8nServer {
-        fn new(routes: HashMap<String, String>) -> Self {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = listener.local_addr().unwrap().port();
-            listener.set_nonblocking(true).unwrap();
-            let routes = Arc::new(Mutex::new(routes));
-            let stop = Arc::new(AtomicBool::new(false));
-            let thread = {
-                let routes = routes.clone();
-                let stop = stop.clone();
-                std::thread::spawn(move || {
-                    loop {
-                        if stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        match listener.accept() {
-                            Ok((mut stream, _)) => {
-                                let _ = stream.set_nonblocking(false);
-                                let routes = routes.clone();
-                                std::thread::spawn(move || {
-                                    let mut buf = [0u8; 4096];
-                                    let _ = stream.read(&mut buf);
-                                    let path = std::str::from_utf8(&buf)
-                                        .ok()
-                                        .and_then(|s| s.lines().next())
-                                        .and_then(|l| l.split_whitespace().nth(1))
-                                        .unwrap_or("/");
-                                    let body =
-                                        routes.lock().unwrap().get(path).cloned().unwrap_or_else(
-                                            || "{\"error\":\"not found\"}".to_string(),
-                                        );
-                                    let status = if routes.lock().unwrap().contains_key(path) {
-                                        "200 OK"
-                                    } else {
-                                        "404 Not Found"
-                                    };
-                                    let resp = format!(
-                                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                                        body.len(),
-                                        body
-                                    );
-                                    let _ = stream.write_all(resp.as_bytes());
-                                });
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                                std::thread::sleep(Duration::from_millis(10));
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                })
-            };
-            Self {
-                _thread: Some(thread),
-                _stop: stop,
-                port,
-            }
-        }
-
-        fn port(&self) -> u16 {
-            self.port
-        }
-    }
-
-    impl Drop for MockN8nServer {
-        fn drop(&mut self) {
-            self._stop.store(true, Ordering::SeqCst);
-        }
-    }
 
     /// Ajoute un workspace RUNNING avec une clé API au store du manager.
     fn add_running_workspace_with_key(
@@ -689,7 +609,7 @@ mod tests {
     #[test]
     fn test_stop_with_sync_exports_to_both_dirs() {
         // Instance n8n distante avec 2 workflows (champ serveur « description » inclus).
-        let server = MockN8nServer::new(HashMap::from([
+        let server = MockN8nServer::new_routes(HashMap::from([
             (
                 "/workflows".to_string(),
                 r#"{"data":[{"id":"w1","name":"Wf One"},{"id":"w2","name":"Wf Two"}]}"#.to_string(),
@@ -806,7 +726,7 @@ mod tests {
     #[test]
     fn test_stop_with_sync_exported_payload_strips_server_fields() {
         // Vérifie que le fichier exporté ne contient pas les champs réservés au serveur.
-        let server = MockN8nServer::new(HashMap::from([
+        let server = MockN8nServer::new_routes(HashMap::from([
             (
                 "/workflows".to_string(),
                 r#"{"data":[{"id":"w1","name":"Wf One"}]}"#.to_string(),
@@ -2020,6 +1940,25 @@ impl WorkspaceManager {
         Ok(())
     }
 
+    /// Helper : résout la configuration serveur d'un workspace et invoque *f*
+    /// seulement si le serveur existe et est activé. Retourne `None` sinon.
+    /// Élimine la duplication du pattern `match _server_config` + `if !enabled`
+    /// présente dans `server_logs`, `server_deploy_status`,
+    /// `server_execution_status`.
+    fn with_server_config<F, R>(&self, workspace_id: &str, f: F) -> Option<R>
+    where
+        F: FnOnce(Workspace, ServerConfig) -> R,
+    {
+        let (ws, server) = match self._server_config(workspace_id) {
+            Ok(v) => v,
+            Err(_) => return None,
+        };
+        if !server.enabled {
+            return None;
+        }
+        Some(f(ws, server))
+    }
+
     pub fn server_health(&self, workspace_id: &str, timeout: f64) -> String {
         let (ws, server) = match self._server_config(workspace_id) {
             Ok(v) => v,
@@ -2048,35 +1987,25 @@ impl WorkspaceManager {
     }
 
     pub fn server_logs(&self, workspace_id: &str, lines: i32) -> String {
-        let (ws, server) = match self._server_config(workspace_id) {
-            Ok(v) => v,
-            Err(_) => return String::new(),
-        };
-        if !server.enabled {
-            return String::new();
-        }
-        let compose = format!(
-            "{}/compose.yml",
-            crate::remote::deploy::checkout_dir(&server, Some(&ws.id))
-        );
-        let project = format!("n8n-ws-{}", ws.id);
-        let cmd = format!(
-            "docker compose -f '{}' -p '{}' logs --no-color --tail {} n8n",
-            compose, project, lines
-        );
-        crate::remote::ssh::ssh_run(&server, &cmd).unwrap_or_default()
+        self.with_server_config(workspace_id, |ws, server| {
+            let compose = format!(
+                "{}/compose.yml",
+                crate::remote::deploy::checkout_dir(&server, Some(&ws.id))
+            );
+            let project = format!("n8n-ws-{}", ws.id);
+            let cmd = format!(
+                "docker compose -f '{}' -p '{}' logs --no-color --tail {} n8n",
+                compose, project, lines
+            );
+            crate::remote::ssh::ssh_run(&server, &cmd).unwrap_or_default()
+        }).unwrap_or_default()
     }
 
     pub fn server_deploy_status(&self, workspace_id: &str) -> String {
-        let (_ws, server) = match self._server_config(workspace_id) {
-            Ok(v) => v,
-            Err(_) => return String::new(),
-        };
-        if !server.enabled {
-            return String::new();
-        }
-        let path = crate::remote::deploy::marker_path(&server, Some(&_ws.id));
-        crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default()
+        self.with_server_config(workspace_id, |_ws, server| {
+            let path = crate::remote::deploy::marker_path(&server, Some(&_ws.id));
+            crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default()
+        }).unwrap_or_default()
     }
 
     /// Statut d'exécution distant : lit le marqueur ``last-deploy.json`` par SSH
@@ -2087,31 +2016,26 @@ impl WorkspaceManager {
     /// vaut ``null`` quand le statut n'est ni terminal ni en attente), ou une
     /// chaîne vide quand le serveur n'est pas configuré.
     pub fn server_execution_status(&self, workspace_id: &str) -> String {
-        let (_ws, server) = match self._server_config(workspace_id) {
-            Ok(v) => v,
-            Err(_) => return String::new(),
-        };
-        if !server.enabled {
-            return String::new();
-        }
-        let path = crate::remote::deploy::marker_path(&server, Some(&_ws.id));
-        let output =
-            crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default();
-        let marker: serde_json::Value =
-            serde_json::from_str(output.trim()).unwrap_or(serde_json::json!({}));
-        let status = marker.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        let finished = if TERMINAL_EXECUTION_STATUSES.contains(&status) {
-            Some(true)
-        } else if PENDING_EXECUTION_STATUSES.contains(&status) {
-            Some(false)
-        } else {
-            None
-        };
-        serde_json::to_string(&serde_json::json!({
-            "status": status,
-            "finished": finished,
-        }))
-        .unwrap_or_default()
+        self.with_server_config(workspace_id, |_ws, server| {
+            let path = crate::remote::deploy::marker_path(&server, Some(&_ws.id));
+            let output =
+                crate::remote::ssh::ssh_run(&server, &format!("cat '{}'", path)).unwrap_or_default();
+            let marker: serde_json::Value =
+                serde_json::from_str(output.trim()).unwrap_or(serde_json::json!({}));
+            let status = marker.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let finished = if TERMINAL_EXECUTION_STATUSES.contains(&status) {
+                Some(true)
+            } else if PENDING_EXECUTION_STATUSES.contains(&status) {
+                Some(false)
+            } else {
+                None
+            };
+            serde_json::to_string(&serde_json::json!({
+                "status": status,
+                "finished": finished,
+            }))
+            .unwrap_or_default()
+        }).unwrap_or_default()
     }
 
     /// Statut agrégé du serveur distant pour un workspace : santé, dernier

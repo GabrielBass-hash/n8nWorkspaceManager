@@ -269,7 +269,7 @@ mod tests {
         // erreur, indépendamment du réseau et du comportement de ssh sur le
         // runner (un port fermé sur localhost n'est pas fiable, notamment
         // sur macOS-latest).
-        with_fake_ssh_failing(|_tmp| {
+        with_fake_ssh(1, |_tmp| {
             let c = cfg();
             let res = ssh_run(&c, "echo hi");
             assert!(res.is_err());
@@ -340,7 +340,7 @@ mod tests {
         // Petit contenu : passe par write_remote_file -> ssh_run. Un faux ssh
         // qui échoue rend l'erreur déterministe sur tout runner, indépendamment
         // du port réseau choisi.
-        with_fake_ssh_failing(|_tmp| {
+        with_fake_ssh(1, |_tmp| {
             let c = cfg();
             let res = write_remote_file_auto(&c, "/tmp/test", "small");
             assert!(res.is_err());
@@ -352,7 +352,9 @@ mod tests {
     // local pour éviter les courses entre tests parallèles sur `PATH`.
     use crate::TEST_ENV_LOCK as _TEST_ENV_LOCK;
 
-    fn with_fake_ssh<F>(f: F)
+    /// Faux binaire `ssh` avec code de sortie paramétrable, pour tester la gestion
+    /// d'erreur de `ssh_run` de manière déterministe.
+    fn with_fake_ssh<F>(exit_code: i32, f: F)
     where
         F: FnOnce(&std::path::Path),
     {
@@ -364,11 +366,18 @@ mod tests {
         let ssh = bin.join("ssh");
         std::fs::write(
             &ssh,
-            "#!/bin/sh\n# fake ssh: just succeed\ncat > /dev/null\nexit 0\n",
+            format!(
+                "#!/bin/sh\n# fake ssh: exit {}\ncat > /dev/null\nexit {}\n",
+                exit_code, exit_code
+            ),
         )
         .unwrap();
         let scp = bin.join("scp");
-        std::fs::write(&scp, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::write(
+            &scp,
+            format!("#!/bin/sh\nexit {}\n", exit_code),
+        )
+        .unwrap();
 
         #[cfg(unix)]
         {
@@ -393,50 +402,10 @@ mod tests {
         unsafe { std::env::set_var("PATH", &prev) };
     }
 
-    /// Faux binaire `ssh` qui échoue (code de sortie 1), pour tester la gestion
-    /// d'erreur de `ssh_run` de manière déterministe, indépendamment du runner
-    /// et du réseau (un port fermé sur localhost se comporte différemment selon
-    /// l'OS, notamment sur macOS-latest).
-    fn with_fake_ssh_failing<F>(f: F)
-    where
-        F: FnOnce(&std::path::Path),
-    {
-        let _guard = _TEST_ENV_LOCK.lock().unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let bin = tmp.path().join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-
-        let ssh = bin.join("ssh");
-        std::fs::write(&ssh, "#!/bin/sh\ncat > /dev/null\nexit 1\n").unwrap();
-        let scp = bin.join("scp");
-        std::fs::write(&scp, "#!/bin/sh\nexit 1\n").unwrap();
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for p in [&ssh, &scp] {
-                let mut perms = std::fs::metadata(p).unwrap().permissions();
-                perms.set_mode(0o755);
-                std::fs::set_permissions(p, perms).unwrap();
-            }
-        }
-
-        let prev = std::env::var("PATH").unwrap_or_default();
-        let sep = if cfg!(target_os = "windows") {
-            ";"
-        } else {
-            ":"
-        };
-        let new_path = format!("{}{}{}", bin.display(), sep, prev);
-        unsafe { std::env::set_var("PATH", &new_path) };
-        f(tmp.path());
-        unsafe { std::env::set_var("PATH", &prev) };
-    }
-
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_ssh_operations_with_fake_binary() {
-        with_fake_ssh(|_tmp| {
+        with_fake_ssh(0, |_tmp| {
             let c = cfg();
             assert!(ssh_run(&c, "echo hi").is_ok());
             assert!(mkdir_remote(&c, "/tmp/x", true).is_ok());
@@ -452,7 +421,7 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn test_scp_with_fake_binary() {
-        with_fake_ssh(|tmp| {
+        with_fake_ssh(0, |tmp| {
             let local = tmp.join("local.txt");
             std::fs::write(&local, "data").unwrap();
             let c = cfg();

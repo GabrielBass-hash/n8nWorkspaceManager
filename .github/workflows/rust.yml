@@ -230,3 +230,25 @@ jobs:
         with:
           name: coverage-lcov
           path: rust/n8n-launcher-workspace/lcov.info
+
+  jscpd:
+    name: Détection de code dupliqué (jscpd, seuil 5%)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/n8n-launcher-workspace
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install jscpd
+        run: npm install -g jscpd
+      - name: Run jscpd duplicate detection
+        run: |
+          npx jscpd ./n8n-launcher/src --min-lines 5 --threshold 5 || {
+            echo "❌ Duplication de code supérieure à 5% détectée"
+            echo "Consultez le rapport jscpd pour éliminer les duplicatas."
+            exit 1
+          }
