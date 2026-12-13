@@ -894,7 +894,13 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                     return workspace_op(state, id, "Démarrage", |manager, id| {
                         manager
                             .start(id)
-                            .map(|_| ())
+                            .and_then(|_| {
+                                // Ouvrir l'application web n8n dans le navigateur après démarrage.
+                                let ws = manager.find(id)?;
+                                let url = format!("http://localhost:{}", ws.port);
+                                browser::open_url(&url)?;
+                                Ok(())
+                            })
                             .map_err(WorkspaceOpError::Other)
                     });
                 }
@@ -916,10 +922,16 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
 }
 
 fn open_workspace(state: &LauncherState, id: String) -> iced::Task<Message> {
-    workspace_op(state, id, "Ouverture", |manager, id| {
+    workspace_op(state, id.clone(), "Ouverture", move |manager, id| {
         manager
             .ensure_running(id)
-            .map(|_reachable| ())
+            .and_then(|_| {
+                // Ouvrir l'application web n8n dans le navigateur après ouverture.
+                let ws = manager.find(id)?;
+                let url = format!("http://localhost:{}", ws.port);
+                browser::open_url(&url)?;
+                Ok(())
+            })
             .map_err(WorkspaceOpError::Other)
     })
 }
