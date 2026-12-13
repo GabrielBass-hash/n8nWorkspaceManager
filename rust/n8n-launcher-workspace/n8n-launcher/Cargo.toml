@@ -67,6 +67,11 @@ gui = []
 # drive the running app. Activated at runtime with `ICED_MCP=1`.
 dev-mcp = ["dep:iced-mcp"]
 
+# Nom documenté en amont par iced-mcp (`cargo run --features agent`) : alias
+# strict de `dev-mcp`, pour que le code sous `#[cfg(feature = "dev-mcp")]`
+# s'active aussi. Aucun impact sur la build par défaut.
+agent = ["dev-mcp"]
+
 [dev-dependencies]
 # Serveur mock HTTP pour tester le CookieStore de reqwest dans owner.rs
 wiremock = "0.6"

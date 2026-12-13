@@ -31,6 +31,7 @@ build/
 
 # Local assistant config (per-user, not source)
 /opencode.json
+.vscode/mcp.json
 
 # Generated reports
 /report/
