@@ -441,6 +441,15 @@ pub fn git_commit(path: &Path, message: &str) -> bool {
     run_git(&args, path, true, 30).is_ok()
 }
 
+/// Injecte le *token* dans l'URL *remote* quand celle-ci est HTTPS.
+/// Retourne l'URL inchangée sinon (remote non-HTTPS ou pas de token).
+fn apply_token_to_remote(remote: &str, token: Option<&str>) -> String {
+    token
+        .filter(|_| remote.starts_with("https://"))
+        .and_then(|t| tokenize_remote_url(remote, t).ok())
+        .unwrap_or_else(|| remote.to_string())
+}
+
 /// Push the current branch to its upstream remote.
 ///
 /// Quand *token* est fourni et que le remote est HTTPS, le jeton est inséré
@@ -460,10 +469,7 @@ pub fn git_push(path: &Path, token: Option<&str>) -> Result<(), GitError> {
         Some(url) => url,
         None => return Ok(()),
     };
-    let target = token
-        .filter(|_| remote.starts_with("https://"))
-        .and_then(|t| tokenize_remote_url(&remote, t).ok())
-        .unwrap_or(remote);
+    let target = apply_token_to_remote(&remote, token);
     run_git(&["push", &target, &branch], path, true, 30)?;
     Ok(())
 }
@@ -597,15 +603,8 @@ pub fn git_pull(path: &Path, token: Option<&str>) -> Result<(), GitError> {
         Some(b) => b,
         None => return Ok(()),
     };
-    let remote = git_remote_url(path, None);
-    let target: String = token
-        .filter(|_| remote.as_deref().is_some_and(|u| u.starts_with("https://")))
-        .and_then(|t| {
-            remote
-                .as_deref()
-                .and_then(|u| tokenize_remote_url(u, t).ok())
-        })
-        .unwrap_or_else(|| remote.unwrap_or_else(|| "origin".to_string()));
+    let remote = git_remote_url(path, None).unwrap_or_else(|| "origin".to_string());
+    let target = apply_token_to_remote(&remote, token);
     let result = run_git_no_check(
         &["pull", "--rebase", "--autostash", &target, &branch],
         path,

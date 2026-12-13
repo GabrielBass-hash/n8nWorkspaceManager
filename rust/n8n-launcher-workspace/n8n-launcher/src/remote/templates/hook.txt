@@ -27,21 +27,7 @@ path = sys.argv[1]
 event = str(sys.argv[2])[:100]
 sha = str(sys.argv[3])[:128]
 detail = str(sys.argv[4])[:2000]
-quoted = re.compile(
-    r'''(?ix)(?P<prefix>["']?(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)["']?\s*[:=]\s*)(?P<quote>["'])(?P<value>.*?)(?P=quote)'''
-)
-plain = re.compile(
-    r'''(?ix)(?P<prefix>\b(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)\b\s*[:=]\s*)(?P<value>[^\s,;}\]]+)'''
-)
-bearer = re.compile(r'''(?ix)(?P<prefix>\bBearer\s+)[^\s,;]+''')
-url_password = re.compile(r'''(?ix)(?P<prefix>https?://[^/\s:@]+:)[^@\s]+(?P<suffix>@)''')
-def keep_quoted(match):
-    return match.group('prefix') + match.group('quote') + '[REDACTED]' + match.group('quote')
-
-detail = quoted.sub(keep_quoted, detail)
-detail = plain.sub(lambda m: m.group('prefix') + '[REDACTED]', detail)
-detail = bearer.sub(lambda m: m.group('prefix') + '[REDACTED]', detail)
-detail = url_password.sub(lambda m: m.group('prefix') + '[REDACTED]' + m.group('suffix'), detail)
+detail = redact_text(detail)
 os.makedirs(os.path.dirname(path), exist_ok=True)
 if os.path.exists(path) and os.path.getsize(path) > 5242880:
     try:
@@ -57,6 +43,25 @@ except OSError:
     pass
 PY
 }
+
+# Redacteur de secrets partagé : masque tokens, mots de passe, clés API, etc.
+def redact_text(text):
+    import re
+    secret = re.compile(
+        r'''(?ix)(?P<prefix>["']?(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)["']?\s*[:=]\s*)(?P<quote>["'])(?P<value>.*?)(?P=quote)'''
+    )
+    plain = re.compile(
+        r'''(?ix)(?P<prefix>\b(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)\b\s*[:=]\s*)(?P<value>[^\s,;}\]]+)'''
+    )
+    bearer = re.compile(r'''(?ix)(?P<prefix>\bBearer\s+)[^\s,;]+''')
+    url_password = re.compile(r'''(?ix)(?P<prefix>https?://[^/\s:@]+:)[^@\s]+(?P<suffix>@)''')
+    def keep_quoted(match):
+        return match.group('prefix') + match.group('quote') + '[REDACTED]' + match.group('quote')
+    text = secret.sub(keep_quoted, text)
+    text = plain.sub(lambda m: m.group('prefix') + '[REDACTED]', text)
+    text = bearer.sub(lambda m: m.group('prefix') + '[REDACTED]', text)
+    text = url_password.sub(lambda m: m.group('prefix') + '[REDACTED]' + m.group('suffix'), text)
+    return text
 
 log_output() {
     python3 - "$LOG" "$1" "$2" "$3" <<'PY'
@@ -75,21 +80,7 @@ try:
         text = fh.read(65536)
 except OSError:
     text = 'sortie de commande indisponible'
-secret = re.compile(
-    r'''(?ix)(?P<prefix>["']?(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)["']?\s*[:=]\s*)(?P<quote>["'])(?P<value>.*?)(?P=quote)'''
-)
-plain = re.compile(
-    r'''(?ix)(?P<prefix>\b(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)\b\s*[:=]\s*)(?P<value>[^\s,;}\]]+)'''
-)
-bearer = re.compile(r'''(?ix)(?P<prefix>\bBearer\s+)[^\s,;]+''')
-url_password = re.compile(r'''(?ix)(?P<prefix>https?://[^/\s:@]+:)[^@\s]+(?P<suffix>@)''')
-def keep_quoted_text(match):
-    return match.group('prefix') + match.group('quote') + '[REDACTED]' + match.group('quote')
-
-text = secret.sub(keep_quoted_text, text)
-text = plain.sub(lambda m: m.group('prefix') + '[REDACTED]', text)
-text = bearer.sub(lambda m: m.group('prefix') + '[REDACTED]', text)
-text = url_password.sub(lambda m: m.group('prefix') + '[REDACTED]' + m.group('suffix'), text)
+text = redact_text(text)
 os.makedirs(os.path.dirname(path), exist_ok=True)
 if os.path.exists(path) and os.path.getsize(path) > 5242880:
     try:
@@ -120,21 +111,7 @@ log_path = sys.argv[2]
 sha = str(sys.argv[3])[:128]
 status = str(sys.argv[4])[:32]
 error = str(sys.argv[5])[:2000]
-secret = re.compile(
-    r'''(?ix)(?P<prefix>["']?(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)["']?\s*[:=]\s*)(?P<quote>["'])(?P<value>.*?)(?P=quote)'''
-)
-plain = re.compile(
-    r'''(?ix)(?P<prefix>\b(?:owner_)?(?:password|passwd|api[_-]?key|token|secret|authorization|cookie|private[_-]?key|encryption[_-]?key|credentials)\b\s*[:=]\s*)(?P<value>[^\s,;}\]]+)'''
-)
-bearer = re.compile(r'''(?ix)(?P<prefix>\bBearer\s+)[^\s,;]+''')
-url_password = re.compile(r'''(?ix)(?P<prefix>https?://[^/\s:@]+:)[^@\s]+(?P<suffix>@)''')
-def keep_quoted_error(match):
-    return match.group('prefix') + match.group('quote') + '[REDACTED]' + match.group('quote')
-
-error = secret.sub(keep_quoted_error, error)
-error = plain.sub(lambda m: m.group('prefix') + '[REDACTED]', error)
-error = bearer.sub(lambda m: m.group('prefix') + '[REDACTED]', error)
-error = url_password.sub(lambda m: m.group('prefix') + '[REDACTED]' + m.group('suffix'), error)
+error = redact_text(error)
 os.makedirs(base, exist_ok=True)
 payload = {'sha': sha, 'status': status, 'at': int(time.time())}
 if error:

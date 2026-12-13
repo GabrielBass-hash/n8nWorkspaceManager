@@ -130,19 +130,15 @@ pub fn bare_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Bouton d'action standard avec libellé.
-pub fn action<'a, Message: Clone + 'static>(
-    label: &'a str,
+/// Applique le style et le padding communs à un bouton selon son ``ButtonKind``.
+fn styled_button<'a, Message: Clone + 'static>(
+    content: impl Into<Element<'a, Message>>,
     message: Message,
     kind: ButtonKind,
 ) -> Button<'a, Message> {
-    let mut b = button(
-        iced::widget::row![text(label).size(FontSize::SM)]
-            .spacing(Spacing::SM - 2.0)
-            .align_y(iced::alignment::Vertical::Center),
-    )
-    .on_press(message)
-    .padding([Spacing::SM, Spacing::LG]);
+    let mut b = button(content)
+        .on_press(message)
+        .padding([Spacing::SM, Spacing::LG]);
     b = match kind {
         ButtonKind::Primary => b.style(theme::primary_button),
         ButtonKind::Ghost => b.style(theme::ghost_button),
@@ -152,6 +148,21 @@ pub fn action<'a, Message: Clone + 'static>(
         ButtonKind::Filter { active } => b.style(filter_style(active)),
     };
     b
+}
+
+/// Bouton d'action standard avec libellé.
+pub fn action<'a, Message: Clone + 'static>(
+    label: &'a str,
+    message: Message,
+    kind: ButtonKind,
+) -> Button<'a, Message> {
+    styled_button(
+        iced::widget::row![text(label).size(FontSize::SM)]
+            .spacing(Spacing::SM - 2.0)
+            .align_y(iced::alignment::Vertical::Center),
+        message,
+        kind,
+    )
 }
 
 /// Bouton principal.
@@ -192,18 +203,7 @@ pub fn icon_action<'a, Message: Clone + 'static>(
     ]
     .spacing(Spacing::SM - 1.0)
     .align_y(iced::alignment::Vertical::Center);
-    let mut b = button(row)
-        .on_press(message)
-        .padding([Spacing::SM, Spacing::LG]);
-    b = match kind {
-        ButtonKind::Primary => b.style(theme::primary_button),
-        ButtonKind::Ghost => b.style(theme::ghost_button),
-        ButtonKind::Danger => b.style(theme::danger_button),
-        ButtonKind::Bare => b.style(bare_button),
-        ButtonKind::Nav { active } => b.style(nav_style(active)),
-        ButtonKind::Filter { active } => b.style(filter_style(active)),
-    };
-    b
+    styled_button(row, message, kind)
 }
 
 /// Re-export des styles pour usage direct `.style(button::primary)`.

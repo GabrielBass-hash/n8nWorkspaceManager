@@ -276,7 +276,7 @@ impl OwnerSetup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use crate::test_support::MockHttpServer;
 
     #[test]
     fn test_error_display() {
@@ -345,83 +345,11 @@ mod tests {
         );
     }
 
-    /// Faux serveur HTTP n8n bloquant : répond selon les routes enregistrées.
-    struct BlockingMockServer {
-        _thread: Option<std::thread::JoinHandle<()>>,
-        _stop: Arc<std::sync::atomic::AtomicBool>,
-        port: u16,
-    }
-
-    impl BlockingMockServer {
-        fn new(routes: std::collections::HashMap<String, (u16, String)>) -> Self {
-            use std::io::{Read, Write};
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = listener.local_addr().unwrap().port();
-            listener.set_nonblocking(true).unwrap();
-            let routes = Arc::new(std::sync::Mutex::new(routes));
-            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let thread = {
-                let routes = routes.clone();
-                let stop = stop.clone();
-                std::thread::spawn(move || {
-                    loop {
-                        if stop.load(std::sync::atomic::Ordering::SeqCst) {
-                            break;
-                        }
-                        match listener.accept() {
-                            Ok((mut stream, _)) => {
-                                let _ = stream.set_nonblocking(false);
-                                let routes = routes.clone();
-                                std::thread::spawn(move || {
-                                    let mut buf = [0u8; 4096];
-                                    let _ = stream.read(&mut buf);
-                                    let path = std::str::from_utf8(&buf)
-                                        .ok()
-                                        .and_then(|s| s.lines().next())
-                                        .and_then(|l| l.split_whitespace().nth(1))
-                                        .unwrap_or("/");
-                                    let (status, body) =
-                                        routes.lock().unwrap().get(path).cloned().unwrap_or((
-                                            404,
-                                            "{\"error\":\"not found\"}".to_string(),
-                                        ));
-                                    let resp = format!(
-                                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                                        body.len(),
-                                        body
-                                    );
-                                    let _ = stream.write_all(resp.as_bytes());
-                                });
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                                std::thread::sleep(std::time::Duration::from_millis(10));
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                })
-            };
-            Self {
-                _thread: Some(thread),
-                _stop: stop,
-                port,
-            }
-        }
-
-        fn url(&self) -> String {
-            format!("http://127.0.0.1:{}", self.port)
-        }
-    }
-
-    impl Drop for BlockingMockServer {
-        fn drop(&mut self) {
-            self._stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    }
+    /// Faux serveur HTTP n8n réutilisé depuis `crate::test_support::MockHttpServer`.
 
     #[test]
     fn test_bootstrap_owner_success() {
-        let server = BlockingMockServer::new(std::collections::HashMap::from([
+        let server = MockHttpServer::new(std::collections::HashMap::from([
             ("/rest/owner/setup".to_string(), (200, "{}".to_string())),
             (
                 "/rest/login".to_string(),
@@ -448,7 +376,7 @@ mod tests {
 
     #[test]
     fn test_bootstrap_owner_already_exists() {
-        let _server = BlockingMockServer::new(std::collections::HashMap::from([(
+        let _server = MockHttpServer::new(std::collections::HashMap::from([(
             "/rest/owner/setup".to_string(),
             (400, r#"{"message":"owner already exists"}"#.to_string()),
         )]));
@@ -457,7 +385,7 @@ mod tests {
 
     #[test]
     fn test_ensure_owner_already_exists_returns_ok() {
-        let _server = BlockingMockServer::new(std::collections::HashMap::from([(
+        let _server = MockHttpServer::new(std::collections::HashMap::from([(
             "/rest/owner/setup".to_string(),
             (400, r#"{"message":"owner already exists"}"#.to_string()),
         )]));
@@ -466,7 +394,7 @@ mod tests {
 
     #[test]
     fn test_wait_for_n8n_success_on_readiness() {
-        let server = BlockingMockServer::new(std::collections::HashMap::from([(
+        let server = MockHttpServer::new(std::collections::HashMap::from([(
             "/healthz/readiness".to_string(),
             (200, "{}".to_string()),
         )]));
@@ -483,7 +411,7 @@ mod tests {
 
     #[test]
     fn test_wait_for_n8n_falls_back_to_root_on_404() {
-        let server = BlockingMockServer::new(std::collections::HashMap::from([
+        let server = MockHttpServer::new(std::collections::HashMap::from([
             // readiness répond 404 (ancienne version n8n), la racine répond 200.
             ("/healthz/readiness".to_string(), (404, "{}".to_string())),
             ("/".to_string(), (200, "<html>n8n</html>".to_string())),

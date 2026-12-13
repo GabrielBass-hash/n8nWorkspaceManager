@@ -4,10 +4,13 @@
 //!
 //! Ce module centralise les mocks et helpers dupliqués dans plusieurs fichiers
 //! de tests inline, afin d'éliminer la duplication de code (MockN8nServer,
-/// parse_http_request, CapturedRequest, etc.).
+//! parse_http_request, CapturedRequest, etc.).
+
+pub mod test_fixtures;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -198,4 +201,96 @@ pub fn parse_http_request(
         serde_json::from_str(body_str).ok()
     };
     Some((method, path, headers, body))
+}
+
+/// Serveur HTTP mock générique, facteur commun des serveurs de test
+/// (`MockGitHubServer`, `BlockingMockServer`, …).
+///
+/// Écoute sur un port aléatoire de `127.0.0.1`, répond selon une table de
+/// routes `chemin -> (statut, corps)` et renvoie `404` pour les inconnus.
+pub struct MockHttpServer {
+    _thread: Option<thread::JoinHandle<()>>,
+    _stop: Arc<AtomicBool>,
+    port: u16,
+}
+
+impl MockHttpServer {
+    /// Crée un mock serveur avec une table de routes `chemin -> (statut, corps)`.
+    pub fn new(routes: HashMap<String, (u16, String)>) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let routes = Arc::new(Mutex::new(routes));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let thread_routes = routes.clone();
+        let thread_stop = stop.clone();
+        let thread = thread::spawn(move || {
+            loop {
+                if thread_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let routes = thread_routes.clone();
+                        thread::spawn(move || {
+                            let mut buf = [0u8; 8192];
+                            let _ = stream.read(&mut buf);
+                            let path = std::str::from_utf8(&buf)
+                                .ok()
+                                .and_then(|s| s.lines().next())
+                                .and_then(|l| l.split_whitespace().nth(1))
+                                .unwrap_or("/");
+                            let (status, body) =
+                                routes.lock().unwrap().get(path).cloned().unwrap_or((
+                                    404,
+                                    r#"{"message":"not found"}"#.to_string(),
+                                ));
+                            let resp = format!(
+                                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(resp.as_bytes());
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Self {
+            _thread: Some(thread),
+            _stop: stop,
+            port,
+        }
+    }
+
+    /// Constructeur pratique à partir de `chemin -> corps` (tout en 200).
+    pub fn new_routes(routes: HashMap<String, String>) -> Self {
+        Self::new(
+            routes
+                .into_iter()
+                .map(|(k, v)| (k, (200, v)))
+                .collect(),
+        )
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for MockHttpServer {
+    fn drop(&mut self) {
+        self._stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }

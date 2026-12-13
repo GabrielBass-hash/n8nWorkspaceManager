@@ -131,13 +131,34 @@ impl EventStore {
         since: Option<&str>,
         until: Option<&str>,
     ) -> Result<Vec<Event>, StoreError> {
+        self.query_events_filtered(
+            Vec::new(),
+            Vec::new(),
+            since,
+            until,
+            limit,
+            " ORDER BY timestamp ASC, id ASC",
+        )
+    }
+
+    /// Construit et exécute une requête sur la table ``events`` à partir de
+    /// clauses/params déjà préparés. Factorise le code commun de
+    /// ``read_events``, ``search_events`` et ``latest_events``.
+    fn query_events_filtered(
+        &self,
+        extra_clauses: Vec<String>,
+        extra_params: Vec<Box<dyn rusqlite::ToSql>>,
+        since: Option<&str>,
+        until: Option<&str>,
+        limit: Option<u32>,
+        order: &str,
+    ) -> Result<Vec<Event>, StoreError> {
         _validate_limit(limit)?;
         _validate_interval(since, until)?;
-
         self.prune_old_events()?;
 
-        let mut clauses = Vec::new();
-        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        let mut clauses = extra_clauses;
+        let mut params = extra_params;
         _add_time_filters(&mut clauses, &mut params, since, until);
 
         let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events"
@@ -146,7 +167,7 @@ impl EventStore {
             sql.push_str(" WHERE ");
             sql.push_str(&clauses.join(" AND "));
         }
-        sql.push_str(" ORDER BY timestamp ASC, id ASC");
+        sql.push_str(order);
         if let Some(limit) = limit {
             sql.push_str(" LIMIT ?1");
             params.push(Box::new(limit));
@@ -178,21 +199,14 @@ impl EventStore {
 
     /// Lit les événements les plus récents en premier, bornés par *limit*.
     pub fn latest_events(&self, limit: u32) -> Result<Vec<Event>, StoreError> {
-        _validate_limit(Some(limit))?;
-        self.prune_old_events()?;
-
-        let mut connection = self.connection.lock().unwrap();
-        let connection = connection.as_mut().ok_or(StoreError::Closed)?;
-
-        let sql = "SELECT id, timestamp, name, level, message, context, exception \
-                   FROM events ORDER BY timestamp DESC, id DESC LIMIT ?1";
-        let mut stmt = connection.prepare(sql)?;
-        let rows = stmt.query_map([&limit], _row_to_event)?;
-        let mut events = Vec::new();
-        for row in rows {
-            events.push(row?);
-        }
-        Ok(events)
+        self.query_events_filtered(
+            Vec::new(),
+            Vec::new(),
+            None,
+            None,
+            Some(limit),
+            " ORDER BY timestamp DESC, id DESC",
+        )
     }
 
     /// Recherche des événements par nom, message, contexte ou texte d'exception.
@@ -205,10 +219,6 @@ impl EventStore {
         until: Option<&str>,
         limit: Option<u32>,
     ) -> Result<Vec<Event>, StoreError> {
-        _validate_limit(limit)?;
-        _validate_interval(since, until)?;
-        self.prune_old_events()?;
-
         let mut clauses = Vec::new();
         let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -232,21 +242,15 @@ impl EventStore {
             clauses.push("level = ?".to_string());
             params.push(Box::new(lvl.to_uppercase()));
         }
-        _add_time_filters(&mut clauses, &mut params, since, until);
 
-        let mut sql = "SELECT id, timestamp, name, level, message, context, exception FROM events"
-            .to_string();
-        if !clauses.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&clauses.join(" AND "));
-        }
-        sql.push_str(" ORDER BY timestamp ASC, id ASC");
-        if let Some(limit) = limit {
-            sql.push_str(" LIMIT ?");
-            params.push(Box::new(limit));
-        }
-
-        self.query_events_sql(sql, params)
+        self.query_events_filtered(
+            clauses,
+            params,
+            since,
+            until,
+            limit,
+            " ORDER BY timestamp ASC, id ASC",
+        )
     }
 
     /// Écrit les événements correspondants sous forme de tableau JSON et retourne le nombre de lignes.
