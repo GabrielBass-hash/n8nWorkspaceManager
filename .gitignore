@@ -29,6 +29,13 @@ build/
 .opencode/*.local.json
 .opencode/node_modules/
 
+# Local assistant config (per-user, not source)
+/opencode.json
+
+# Generated reports
+/report/
+/rust/n8n-launcher-workspace/report/
+
 # OS noise
 .DS_Store
 
