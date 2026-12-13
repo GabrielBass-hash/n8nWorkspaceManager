@@ -35,6 +35,7 @@ use crate::workspaces::ci::{
     collect_workflows, read_selection, workflow_eligibility, write_selection,
 };
 use crate::workspaces::integration_harness::*;
+use crate::test_support::test_fixtures::make_bare_repo;
 use crate::workspaces::manager::WorkspaceManager;
 
 #[cfg(test)]
@@ -46,17 +47,6 @@ mod git_tests {
     };
     use tempfile::tempdir;
 
-    /// Helper pour créer un bare repo local (copié depuis les tests existants)
-    fn make_bare_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
-        let path = tmpdir.path().join("bare.git");
-        fs::create_dir_all(&path).unwrap();
-        std::process::Command::new("git")
-            .args(["init", "--bare", "--quiet"])
-            .current_dir(&path)
-            .status()
-            .unwrap();
-        path
-    }
 
     /// M1 : Concurrence push + pull sur même repo bare
     #[test]
@@ -290,17 +280,6 @@ mod ci_tests {
     use crate::n8n::workflows::SyncRunner;
     use tempfile::tempdir;
 
-    /// Helper pour créer un bare repo local
-    fn make_bare_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
-        let path = tmpdir.path().join("bare.git");
-        fs::create_dir_all(&path).unwrap();
-        std::process::Command::new("git")
-            .args(["init", "--bare", "--quiet"])
-            .current_dir(&path)
-            .status()
-            .unwrap();
-        path
-    }
 
     /// CI-1 : Harness generation
     #[test]
@@ -546,17 +525,6 @@ mod server_tests {
     use crate::remote::deploy::{build_secrets_document, render_deploy_script, render_hook};
     use tempfile::tempdir;
 
-    /// Helper pour créer un bare repo local
-    fn make_bare_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
-        let path = tmpdir.path().join("bare.git");
-        fs::create_dir_all(&path).unwrap();
-        std::process::Command::new("git")
-            .args(["init", "--bare", "--quiet"])
-            .current_dir(&path)
-            .status()
-            .unwrap();
-        path
-    }
 
     /// Server-1 : Install server - vérifier la génération des scripts
     #[test]
@@ -939,17 +907,6 @@ mod cross_tests {
     use crate::n8n::workflows::{SyncRunner, export_all};
     use tempfile::tempdir;
 
-    /// Helper pour créer un bare repo local
-    fn make_bare_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
-        let path = tmpdir.path().join("bare.git");
-        fs::create_dir_all(&path).unwrap();
-        std::process::Command::new("git")
-            .args(["init", "--bare", "--quiet"])
-            .current_dir(&path)
-            .status()
-            .unwrap();
-        path
-    }
 
     /// Cross-1 : Serveur distant utilise DB managée
     #[test]

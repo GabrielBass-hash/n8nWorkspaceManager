@@ -4,39 +4,15 @@
 //! ne dépendre ni du réseau, ni d'un serveur distant, ni de Docker. Ils sont
 //! auto-skip si le binaire `git` est absent.
 
-use n8n_launcher::core::config::ConfigStore;
-use n8n_launcher::core::models::{AppConfig, DbConfig, DbMode, Workspace};
-use n8n_launcher::docker::manager::DockerManager;
+use n8n_launcher::core::models::{DbConfig, DbMode, Workspace};
 use n8n_launcher::git::manager;
-use n8n_launcher::workspaces::manager::WorkspaceManager;
+use n8n_launcher::test_support::test_fixtures::{make_bare_repo, make_manager};
 use std::fs;
 use std::process::Command;
 use tempfile::tempdir;
 
 fn git_available() -> bool {
     Command::new("git").arg("--version").output().is_ok()
-}
-
-fn make_bare_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
-    let path = tmpdir.path().join("bare.git");
-    fs::create_dir_all(&path).unwrap();
-    let _ = Command::new("git")
-        .args(["init", "--bare", "--quiet"])
-        .current_dir(&path)
-        .status();
-    path
-}
-
-fn make_manager(tmpdir: &tempfile::TempDir) -> WorkspaceManager {
-    let store = ConfigStore::new(tmpdir.path().join("launcher.db"));
-    let config = AppConfig::new(
-        "owner@example.com".to_string(),
-        "Password123".to_string(),
-        tmpdir.path().join("work"),
-    );
-    store.save(&config).unwrap();
-    let docker = DockerManager::new("docker");
-    WorkspaceManager::new(&store, &docker)
 }
 
 // I1 : cycle complet — init avec remote bare, commit, push, le remote reçoit le commit.

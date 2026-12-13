@@ -378,6 +378,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+    use tempfile::TempDir;
 
     /// Faux serveur HTTP n8n minimal : répond 200 avec le corps associé à chaque
     /// chemin enregistré, 404 sinon. Accepte plusieurs connexions séquentielles.
@@ -457,6 +458,18 @@ mod tests {
         }
     }
 
+    /// Fixture commune : faux serveur n8n + client + `SyncRunner` sur un
+    /// répertoire temporaire. Le `MockServer` est retourné en premier pour
+    /// qu'il reste en vie pendant toute la durée du test (son thread s'arrête
+    /// sinon à la drop).
+    fn sync_runner_fixture(routes: HashMap<String, String>) -> (MockServer, SyncRunner, TempDir) {
+        let server = MockServer::new(routes);
+        let client = N8nApiClient::new(&server.url(), "key", 5).unwrap();
+        let dir = TempDir::new().unwrap();
+        let runner = SyncRunner::new(client, dir.path().to_path_buf());
+        (server, runner, dir)
+    }
+
     #[test]
     fn test_sync_policy_default() {
         let p = SyncPolicy::default();
@@ -527,7 +540,7 @@ mod tests {
 
     #[test]
     fn test_sync_once_with_fake_server() {
-        let server = MockServer::new(HashMap::from([
+        let (_server, runner, dir) = sync_runner_fixture(HashMap::from([
             (
                 "/workflows".to_string(),
                 r#"{"data":[{"id":"w1","name":"W1"}]}"#.to_string(),
@@ -537,9 +550,6 @@ mod tests {
                 r#"{"id":"w1","name":"W1","nodes":[{"type":"n1"}]}"#.to_string(),
             ),
         ]));
-        let client = N8nApiClient::new(&server.url(), "key", 5).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let runner = SyncRunner::new(client, dir.path().to_path_buf());
         let report = runner.sync_once().unwrap();
         assert_eq!(report.pulled, 1);
         assert_eq!(report.skipped, 0);
@@ -549,7 +559,7 @@ mod tests {
 
     #[test]
     fn test_sync_once_skips_existing() {
-        let server = MockServer::new(HashMap::from([
+        let (_server, runner, dir) = sync_runner_fixture(HashMap::from([
             (
                 "/workflows".to_string(),
                 r#"{"data":[{"id":"w1","name":"W1"}]}"#.to_string(),
@@ -559,11 +569,8 @@ mod tests {
                 r#"{"id":"w1","name":"W1","nodes":[{"type":"n1"}]}"#.to_string(),
             ),
         ]));
-        let client = N8nApiClient::new(&server.url(), "key", 5).unwrap();
-        let dir = tempfile::tempdir().unwrap();
         // Pré-créer le fichier d'export pour forcer le skip.
         std::fs::write(dir.path().join("W1-w1.json"), "{}").unwrap();
-        let runner = SyncRunner::new(client, dir.path().to_path_buf());
         let report = runner.sync_once().unwrap();
         assert_eq!(report.skipped, 1);
         assert_eq!(report.pulled, 0);
@@ -571,7 +578,7 @@ mod tests {
 
     #[test]
     fn test_export_all_writes_and_mirror() {
-        let server = MockServer::new(HashMap::from([
+        let (_server, runner, dir) = sync_runner_fixture(HashMap::from([
             (
                 "/workflows".to_string(),
                 r#"{"data":[{"id":"w1","name":"W1"}]}"#.to_string(),
@@ -581,10 +588,7 @@ mod tests {
                 r#"{"id":"w1","name":"W1","nodes":[{"type":"n1"}]}"#.to_string(),
             ),
         ]));
-        let client = N8nApiClient::new(&server.url(), "key", 5).unwrap();
-        let dir = tempfile::tempdir().unwrap();
         let mirror = dir.path().join("mirror");
-        let runner = SyncRunner::new(client, dir.path().to_path_buf());
         let report = runner.export_all(Some(&mirror)).unwrap();
         assert_eq!(report.pulled, 1);
         assert!(dir.path().join("W1-w1.json").exists());
@@ -593,15 +597,12 @@ mod tests {
 
     #[test]
     fn test_export_all_prunes_stale() {
-        let server = MockServer::new(HashMap::from([(
+        let (_server, runner, dir) = sync_runner_fixture(HashMap::from([(
             "/workflows".to_string(),
             r#"{"data":[]}"#.to_string(),
         )]));
-        let client = N8nApiClient::new(&server.url(), "key", 5).unwrap();
-        let dir = tempfile::tempdir().unwrap();
         // Fichier obsolète qui correspond au pattern d'export.
         std::fs::write(dir.path().join("Old-999.json"), "{}").unwrap();
-        let runner = SyncRunner::new(client, dir.path().to_path_buf());
         let report = runner.export_all(None).unwrap();
         assert_eq!(report.pulled, 0);
         assert!(!dir.path().join("Old-999.json").exists());

@@ -20,8 +20,9 @@ mod tests {
     use super::*;
     use crate::core::models::{AppConfig, DbConfig, DbMode, Workspace, WorkspaceState};
     use crate::test_support::MockN8nServer;
+    use crate::test_manager;
     use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     // =========================================================================
     // Faux serveur HTTP n8n pour les tests d'intégration du manager.
@@ -54,32 +55,15 @@ mod tests {
         id
     }
 
-    fn make_store(tmpdir: &std::path::Path) -> (ConfigStore, PathBuf) {
-        let store = ConfigStore::new(tmpdir.join("launcher.db"));
-        let config = AppConfig::new(
-            "owner@example.com".to_string(),
-            "Password123".to_string(),
-            tmpdir.join("work"),
-        );
-        store.save(&config).unwrap();
-        (store, tmpdir.join("work"))
-    }
-
     #[test]
     fn test_list_empty() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         assert!(manager.list().is_empty());
     }
 
     #[test]
     fn test_create_and_list() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _work) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws1");
         let ws = manager
             .create("Mon workspace", wdir.clone(), None, None, None)
@@ -90,20 +74,14 @@ mod tests {
 
     #[test]
     fn test_create_empty_name_fails() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let res = manager.create("   ", tmpdir.path().join("x"), None, None, None);
         assert!(res.is_err());
     }
 
     #[test]
     fn test_delete() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws2");
         let ws = manager.create("ws", wdir, None, None, None).unwrap();
         manager.delete(&ws.id).unwrap();
@@ -112,10 +90,7 @@ mod tests {
 
     #[test]
     fn test_update_name() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws3");
         let ws = manager.create("old", wdir, None, None, None).unwrap();
         let mut changes = std::collections::HashMap::new();
@@ -126,19 +101,13 @@ mod tests {
 
     #[test]
     fn test_find_missing() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         assert!(manager.find("nope").is_err());
     }
 
     #[test]
     fn test_reconcile_all_empty() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         assert_eq!(manager.reconcile_all(), 0);
     }
 
@@ -148,10 +117,7 @@ mod tests {
         impl WorkspaceObserver for Obs {
             fn workspaces_changed(&self) {}
         }
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         manager.add_observer(Box::new(Obs));
         manager.reconcile_all();
         // remove by pointer not easily available; ensure no panic
@@ -159,10 +125,7 @@ mod tests {
 
     #[test]
     fn test_create_generates_port_when_none() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         // Premier workspace : port de départ (5678 s'il est libre, sinon le premier libre au-dessus).
         let w1 = manager
             .create("Premier", tmpdir.path().join("ws1"), None, None, None)
@@ -178,10 +141,7 @@ mod tests {
 
     #[test]
     fn test_github_token_roundtrip() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         assert!(manager.github_token().is_none());
         manager.set_github_token(Some("tok".to_string())).unwrap();
         assert_eq!(manager.github_token().as_deref(), Some("tok"));
@@ -189,19 +149,16 @@ mod tests {
         // Effacer le token : None est écrit puis relu comme None.
         manager.set_github_token(None).unwrap();
         assert!(manager.github_token().is_none());
-        assert_eq!(store.load().unwrap().github_token, None);
+        assert_eq!(manager.store().load().unwrap().github_token, None);
 
         // Une chaîne vide est normalisée comme l'absence de token.
         manager.set_github_token(Some("".to_string())).unwrap();
         assert!(manager.github_token().is_none());
-        assert_eq!(store.load().unwrap().github_token, None);
+        assert_eq!(manager.store().load().unwrap().github_token, None);
     }
     #[test]
     fn test_enable_disable_ci() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws4");
         let mut ws = manager
             .create("ws", wdir.clone(), None, None, None)
@@ -217,10 +174,7 @@ mod tests {
 
     #[test]
     fn test_db_status_mode_none_sans_docker() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = Workspace::new(
             "ws-db".to_string(),
             "DB".to_string(),
@@ -249,10 +203,7 @@ mod tests {
 
     #[test]
     fn test_server_execution_status_serveur_non_configure() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = Workspace::new(
             "ws-srv".to_string(),
             "Srv".to_string(),
@@ -273,10 +224,7 @@ mod tests {
 
     #[test]
     fn test_server_execution_status_ssh_indisponible() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = Workspace::new(
             "ws-srv2".to_string(),
             "Srv2".to_string(),
@@ -300,10 +248,7 @@ mod tests {
 
     #[test]
     fn test_server_status_serveur_desactive() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = Workspace::new(
             "ws-srv3".to_string(),
             "Srv3".to_string(),
@@ -325,10 +270,7 @@ mod tests {
 
     #[test]
     fn test_ci_credentials_payload_serializes_selection() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = manager
             .create("ws", tmpdir.path().join("ws"), None, None, None)
             .unwrap();
@@ -344,10 +286,7 @@ mod tests {
 
     #[test]
     fn test_ci_credentials_payload_empty() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = manager
             .create("ws", tmpdir.path().join("ws"), None, None, None)
             .unwrap();
@@ -357,28 +296,19 @@ mod tests {
 
     #[test]
     fn test_server_port_conflict_always_false() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         assert!(!manager._server_port_conflict("any-id", 5678));
     }
 
     #[test]
     fn test_workspace_db_mode_unknown_returns_none() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         assert_eq!(manager._workspace_db_mode("nope"), DbMode::NONE);
     }
 
     #[test]
     fn test_workspace_db_mode_managed() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = manager
             .create(
                 "ws",
@@ -395,10 +325,7 @@ mod tests {
 
     #[test]
     fn test_configure_db_sets_mode() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let ws = manager
             .create("ws", tmpdir.path().join("ws"), None, None, None)
             .unwrap();
@@ -409,10 +336,7 @@ mod tests {
 
     #[test]
     fn test_configure_db_missing_workspace_fails() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let db = crate::core::models::DbConfig::new(crate::core::models::DbMode::MANAGED);
         let ws = Workspace::new(
             "nope".to_string(),
@@ -426,10 +350,7 @@ mod tests {
 
     #[test]
     fn test_github_token_get_set() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         assert!(manager.github_token().is_none());
         manager
             .set_github_token(Some("mon-token".to_string()))
@@ -439,10 +360,7 @@ mod tests {
 
     #[test]
     fn test_github_token_clear() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         manager.set_github_token(Some("tok".to_string())).unwrap();
         manager.set_github_token(None).unwrap();
         assert!(manager.github_token().is_none());
@@ -450,10 +368,7 @@ mod tests {
 
     #[test]
     fn test_resolve_git_token_uses_configured() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, _tmpdir) = test_manager!();
         manager
             .set_github_token(Some("token-config".to_string()))
             .unwrap();
@@ -483,10 +398,7 @@ mod tests {
     fn test_resolve_git_token_falls_back_to_gh() {
         // Sérialise avec les autres tests qui modifient PATH.
         let _lock = _TEST_ENV_LOCK.lock().unwrap();
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
 
         // Aucun token configuré → la résolution doit utiliser le fallback.
         assert!(manager.github_token().is_none());
@@ -511,10 +423,7 @@ mod tests {
     fn test_resolve_git_token_falls_back_to_git_credential() {
         // Sérialise avec les autres tests qui modifient PATH.
         let _lock = _TEST_ENV_LOCK.lock().unwrap();
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
 
         assert!(manager.github_token().is_none());
 
@@ -544,10 +453,7 @@ mod tests {
     fn test_resolve_git_token_configured_priority_over_gh() {
         // Sérialise avec les autres tests qui modifient PATH.
         let _lock = _TEST_ENV_LOCK.lock().unwrap();
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
 
         manager
             .set_github_token(Some("token-config".to_string()))
@@ -575,10 +481,7 @@ mod tests {
         // git credential), car ce test résout aussi un token git via
         // resolve_git_token() et doit voir le vrai `git`/`gh` du système.
         let _lock = _TEST_ENV_LOCK.lock().unwrap();
-        let tmpdir = tempfile::tempdir().unwrap();
-        let (store, _) = make_store(tmpdir.path());
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws-git");
         let ws = manager
             .create("ws-git", wdir.clone(), None, None, None)
@@ -624,19 +527,9 @@ mod tests {
             ),
         ]));
 
-        let tmpdir = tempfile::tempdir().unwrap();
-        let base = tmpdir.path();
-        let store = ConfigStore::new(base.join("launcher.db"));
-        let config = AppConfig::new(
-            "owner@example.com".to_string(),
-            "Password123".to_string(),
-            base.join("work"),
-        );
-        store.save(&config).unwrap();
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
 
-        let wdir = base.join("ws");
+        let wdir = tmpdir.path().join("ws");
         let pipelines_dir = wdir.join("n8nPipelines");
         std::fs::create_dir_all(&pipelines_dir).unwrap();
 
@@ -677,19 +570,9 @@ mod tests {
 
     #[test]
     fn test_stop_with_sync_without_api_key_skips_export() {
-        let tmpdir = tempfile::tempdir().unwrap();
-        let base = tmpdir.path();
-        let store = ConfigStore::new(base.join("launcher.db"));
-        let config = AppConfig::new(
-            "owner@example.com".to_string(),
-            "Password123".to_string(),
-            base.join("work"),
-        );
-        store.save(&config).unwrap();
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
 
-        let wdir = base.join("ws-no-key");
+        let wdir = tmpdir.path().join("ws-no-key");
         std::fs::create_dir_all(&wdir).unwrap();
 
         // Workspace RUNNING mais sans api_key : l'export est skipped, l'arrêt doit quand même réussir.
@@ -737,19 +620,9 @@ mod tests {
             ),
         ]));
 
-        let tmpdir = tempfile::tempdir().unwrap();
-        let base = tmpdir.path();
-        let store = ConfigStore::new(base.join("launcher.db"));
-        let config = AppConfig::new(
-            "owner@example.com".to_string(),
-            "Password123".to_string(),
-            base.join("work"),
-        );
-        store.save(&config).unwrap();
-        let docker = DockerManager::new("docker");
-        let manager = WorkspaceManager::new(&store, &docker);
+        let (manager, tmpdir) = test_manager!();
 
-        let wdir = base.join("ws-fields");
+        let wdir = tmpdir.path().join("ws-fields");
         std::fs::create_dir_all(&wdir).unwrap();
 
         let id =
@@ -2371,49 +2244,15 @@ mod assert_send_tests {
 mod git_sync_tests {
     use super::*;
     use crate::git::manager::{git_add, git_add_remote, git_commit, git_init, git_remote_url};
+    use crate::test_support::test_fixtures::{make_bare_repo, make_manager, ws_with_dir};
+    use crate::test_manager;
     use std::fs;
     use tempfile::tempdir;
-
-    /// Crée un dépôt bare local.
-    fn make_bare_repo(tmpdir: &tempfile::TempDir) -> std::path::PathBuf {
-        let path = tmpdir.path().join("bare.git");
-        fs::create_dir_all(&path).unwrap();
-        std::process::Command::new("git")
-            .args(["init", "--bare", "--quiet"])
-            .current_dir(&path)
-            .status()
-            .unwrap();
-        path
-    }
-
-    /// Crée un store + un manager sur un répertoire temporaire.
-    fn make_manager(tmpdir: &tempfile::TempDir) -> WorkspaceManager {
-        let store = ConfigStore::new(tmpdir.path().join("launcher.db"));
-        let config = AppConfig::new(
-            "owner@example.com".to_string(),
-            "Password123".to_string(),
-            tmpdir.path().join("work"),
-        );
-        store.save(&config).unwrap();
-        let docker = DockerManager::new("docker");
-        WorkspaceManager::new(&store, &docker)
-    }
-
-    fn ws_with_dir(wdir: std::path::PathBuf) -> Workspace {
-        Workspace::new(
-            "ws-git".to_string(),
-            "ws-git".to_string(),
-            wdir,
-            5678,
-            DbConfig::new(DbMode::NONE),
-        )
-    }
 
     // M1 : git désactivé → pas de commit, pas d'erreur.
     #[test]
     fn test_commit_and_push_disabled_returns_false() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws");
         fs::create_dir_all(&wdir).unwrap();
         let mut ws = ws_with_dir(wdir);
@@ -2455,8 +2294,7 @@ mod git_sync_tests {
     // M3 : git_init_workspace sans remote → dépôt initialisé, activé, pas de remote.
     #[test]
     fn test_git_init_workspace_without_remote() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws");
         let ws = ws_with_dir(wdir.clone());
         assert!(manager.git_init_workspace(&ws, None).is_ok());
@@ -2467,8 +2305,7 @@ mod git_sync_tests {
     // M4 : git_init_workspace avec remote (pas de token) → remote configuré, seed ignoré.
     #[test]
     fn test_git_init_workspace_with_remote_no_token() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let bare = make_bare_repo(&tmpdir);
         let wdir = tmpdir.path().join("ws");
         let ws = ws_with_dir(wdir.clone());
@@ -2505,8 +2342,7 @@ mod git_sync_tests {
     // Suppression sans git : seule l'entrée de config disparaît, le dossier reste.
     #[test]
     fn test_delete_workspace_without_git_removes_config_entry() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws");
         fs::create_dir_all(&wdir).unwrap();
         seed_workspace(&manager, "ws-del", wdir.clone(), false, None);
@@ -2518,8 +2354,7 @@ mod git_sync_tests {
     // Suppression avec git : `.git` retiré, fichiers de travail conservés.
     #[test]
     fn test_delete_workspace_removes_local_git_keeps_worktree() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws");
         fs::create_dir_all(&wdir).unwrap();
         git_init(&wdir, None, Some("dev"));
@@ -2537,8 +2372,7 @@ mod git_sync_tests {
     // suppression aboutit quand même.
     #[test]
     fn test_delete_workspace_with_local_remote_does_not_panic() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let bare = make_bare_repo(&tmpdir);
         let wdir = tmpdir.path().join("ws");
         fs::create_dir_all(&wdir).unwrap();
@@ -2557,8 +2391,7 @@ mod git_sync_tests {
     // Réinitialisation git : `.git` retiré, config git désactivée, fichiers conservés.
     #[test]
     fn test_reset_git_removes_local_git_and_disables_config() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws");
         fs::create_dir_all(&wdir).unwrap();
         git_init(&wdir, None, Some("dev"));
@@ -2577,8 +2410,7 @@ mod git_sync_tests {
 
     #[test]
     fn test_reset_git_unknown_workspace_errors() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, _tmpdir) = test_manager!();
         assert!(manager.reset_git("nope").is_err());
     }
 
@@ -2586,8 +2418,7 @@ mod git_sync_tests {
     // `.git` local est conservé (pas de distant orphelin).
     #[test]
     fn test_reset_git_without_token_keeps_local_git() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let wdir = tmpdir.path().join("ws");
         fs::create_dir_all(&wdir).unwrap();
         git_init(&wdir, None, Some("dev"));
@@ -2609,8 +2440,7 @@ mod git_sync_tests {
     // `.git` local plutôt que de casser la cohérence.
     #[test]
     fn test_reset_git_with_non_github_remote_keeps_local_git() {
-        let tmpdir = tempdir().unwrap();
-        let manager = make_manager(&tmpdir);
+        let (manager, tmpdir) = test_manager!();
         let bare = make_bare_repo(&tmpdir);
         let wdir = tmpdir.path().join("ws");
         fs::create_dir_all(&wdir).unwrap();

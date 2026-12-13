@@ -23,6 +23,12 @@ pub fn make_store<P: AsRef<Path>>(tmpdir: P) -> ConfigStore {
 /// C'est le setup utilisé par la quasi-totalité des tests de
 /// `workspaces::manager` (dupliqué ~20 fois avant cette factorisation).
 pub fn make_manager(tmpdir: &TempDir) -> WorkspaceManager {
+    integration_make_manager(tmpdir, "docker")
+}
+
+/// Crée un `WorkspaceManager` avec un binaire docker arbitraire (utile pour
+/// les tests d'intégration qui veulent un docker volontairement absent).
+pub fn integration_make_manager(tmpdir: &TempDir, docker_path: &str) -> WorkspaceManager {
     let store = ConfigStore::new(tmpdir.path().join("launcher.db"));
     let config = AppConfig::new(
         "owner@example.com".to_string(),
@@ -30,8 +36,34 @@ pub fn make_manager(tmpdir: &TempDir) -> WorkspaceManager {
         tmpdir.path().join("work"),
     );
     store.save(&config).unwrap();
-    let docker = DockerManager::new("docker");
+    let docker = DockerManager::new(docker_path);
     WorkspaceManager::new(&store, &docker)
+}
+
+/// Macro de commodité : crée un store + un `WorkspaceManager` sur un
+/// répertoire temporaire avec un config par défaut, et retourne le couple
+/// `(manager, tmpdir)` afin que le test conserve l'accès au répertoire
+/// (pour les assertions sur `path.exists()`, les chemins de workspace, …).
+///
+/// Équivalent à :
+/// ```ignore
+/// let tmpdir = tempfile::tempdir().unwrap();
+/// let manager = make_manager(&tmpdir);
+/// ```
+#[macro_export]
+macro_rules! test_manager {
+    () => {{
+        let tmpdir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(tmpdir.path().join("launcher.db"));
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+        let docker = DockerManager::new("docker");
+        (WorkspaceManager::new(&store, &docker), tmpdir)
+    }};
 }
 
 /// Crée un workspace par défaut sur `wdir`.
@@ -74,6 +106,40 @@ pub fn init_workspace_with_remote(path: &Path, bare_url: &str) {
     std::fs::create_dir_all(path).unwrap();
     git_init(path, None, Some("dev"));
     git_add_remote(path, "origin", bare_url);
+}
+
+/// Seme un workspace git (dépôt de travail + premier commit + export.json)
+/// dans le store du manager, avec un remote optionnel. Utilisé par les tests
+/// d'intégration de nettoyage/git.
+pub fn integration_seed_git_workspace(
+    manager: &WorkspaceManager,
+    id: &str,
+    wdir: &Path,
+    remote: Option<&str>,
+) {
+    std::fs::create_dir_all(wdir).unwrap();
+    git_init(wdir, None, Some("dev"));
+    std::fs::write(wdir.join("export.json"), "{\"name\":\"wf\"}").unwrap();
+    git_add(wdir, &[]);
+    git_commit(wdir, "init");
+    if let Some(url) = remote {
+        git_add_remote(wdir, "origin", url);
+    }
+    let mut ws = Workspace::new(
+        id.to_string(),
+        id.to_string(),
+        wdir.to_path_buf(),
+        5678,
+        DbConfig::new(DbMode::NONE),
+    );
+    ws.git.enabled = true;
+    ws.git.remote_url = remote.map(|s| s.to_string());
+    manager
+        .store()
+        .mutate(|config: &mut AppConfig| {
+            config.workspaces.push(ws);
+        })
+        .unwrap();
 }
 
 /// Helper pour itérer sur plusieurs valeurs de `DbMode`.
