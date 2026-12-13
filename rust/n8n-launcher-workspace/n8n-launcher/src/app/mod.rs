@@ -599,24 +599,22 @@ pub fn update(state: &mut LauncherState, message: Message) -> iced::Task<Message
             state.workspaces_screen.busy.remove(&id);
             state.refresh();
 
-            // Après une ouverture réussie, lancer n8n en mode app
-            // (sans barre d'adresse ni barre de recherche). Si Chromium est
-            // indisponible, on ouvre dans le navigateur par défaut en fallback.
-            // Le thème CSS est injecté via CDP pour cohérence visuelle launcher ↔ n8n.
-            if verb == "Ouverture"
+            // Après une ouverture ou un démarrage réussi, lancer n8n en mode app
+            // (fenêtre Chromium dédiée, sans barre d'adresse ni barre de recherche).
+            // Uniquement dans la desktop app : pas d'ouverture dans le navigateur système.
+            if (verb == "Démarrage" || verb == "Ouverture")
                 && result.is_ok()
                 && let Some(ws) = state.workspaces.iter().find(|w| w.id == id)
             {
                 let url = format!("http://localhost:{}", ws.port);
                 let theme_css = browser_theme::editor_css();
-                let opened_app = browser::open_app_mode(&url, &id, &theme_css)
-                    .map(|child| {
+                match browser::open_app_mode(&url, &id, &theme_css) {
+                    Ok(child) => {
                         state.browser_children.insert(id.clone(), child);
-                        true
-                    })
-                    .unwrap_or(false);
-                if !opened_app && let Err(err) = browser::open_url(&url) {
-                    state.notify(format!("Ouverture de n8n impossible : {err}"), true);
+                    }
+                    Err(err) => {
+                        state.notify(format!("Ouverture de n8n impossible : {err}"), true);
+                    }
                 }
             }
 
@@ -894,13 +892,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                     return workspace_op(state, id, "Démarrage", |manager, id| {
                         manager
                             .start(id)
-                            .and_then(|_| {
-                                // Ouvrir l'application web n8n dans le navigateur après démarrage.
-                                let ws = manager.find(id)?;
-                                let url = format!("http://localhost:{}", ws.port);
-                                browser::open_url(&url)?;
-                                Ok(())
-                            })
+                            .map(|_| ())
                             .map_err(WorkspaceOpError::Other)
                     });
                 }
@@ -922,16 +914,10 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
 }
 
 fn open_workspace(state: &LauncherState, id: String) -> iced::Task<Message> {
-    workspace_op(state, id.clone(), "Ouverture", move |manager, id| {
+    workspace_op(state, id, "Ouverture", |manager, id| {
         manager
             .ensure_running(id)
-            .and_then(|_| {
-                // Ouvrir l'application web n8n dans le navigateur après ouverture.
-                let ws = manager.find(id)?;
-                let url = format!("http://localhost:{}", ws.port);
-                browser::open_url(&url)?;
-                Ok(())
-            })
+            .map(|_reachable| ())
             .map_err(WorkspaceOpError::Other)
     })
 }
