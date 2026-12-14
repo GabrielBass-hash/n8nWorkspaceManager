@@ -37,7 +37,7 @@ reqwest = { version = "0.13", features = ["json", "blocking", "cookies", "query"
 urlencoding = "2"
 
 # SQLite
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Crypto (bcrypt for owner password)
 bcrypt = "0.19"
