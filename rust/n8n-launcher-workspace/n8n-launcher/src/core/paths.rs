@@ -118,4 +118,25 @@ mod tests {
         let p2 = compose_file("ws-bbbb").unwrap();
         assert_ne!(p1, p2);
     }
+
+    #[test]
+    fn test_config_file_is_not_empty() {
+        let path = config_file().unwrap();
+        assert!(!path.as_os_str().is_empty());
+        assert!(path.to_string_lossy().contains("config.json"));
+    }
+
+    #[test]
+    fn test_logs_dir_is_not_empty() {
+        let dir = logs_dir().unwrap();
+        assert!(!dir.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn test_serializable_path_converts_to_pathbuf() {
+        let p = SerializablePath(PathBuf::from("/foo/bar/baz"));
+        let pb: PathBuf = p.into();
+        assert_eq!(pb, PathBuf::from("/foo/bar/baz"));
+        assert!(!pb.as_os_str().is_empty());
+    }
 }

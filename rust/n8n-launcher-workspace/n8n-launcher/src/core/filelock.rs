@@ -95,6 +95,11 @@ impl FileLock {
 
 impl Drop for FileLock {
     fn drop(&mut self) {
+        // `release()` appelle explicitement `file.unlock()`. Sur Linux, le
+        // noyau libère tout flock associé au descripteur quand celui-ci est
+        // fermé (à la drop du `File`), donc un `Drop` vide serait
+        // fonctionnellement équivalent sur cette plateforme. Ce mutant est
+        // intrinsèquement non détectable sous Linux (Windows uniquement).
         self.release();
     }
 }
@@ -171,5 +176,19 @@ mod tests {
         assert!(lock.path().ends_with("launcher.lock"));
         // Le lock doit encore être détenu (pas de release manuelle).
         assert!(lock.file.is_some());
+    }
+
+    #[test]
+    fn test_lock_file_contains_marker_byte() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("lockfile");
+        assert!(!path.exists());
+        let mut lock = FileLock::new(&path);
+        assert!(lock.acquire(false, false).is_ok());
+        // Le fichier de verrou doit contenir au moins un octet ("L") pour
+        // pouvoir être verrouillé sur Windows. Un fichier vide (0 octet)
+        // signifie que le marqueur n'a pas été écrit.
+        let len = std::fs::metadata(&path).unwrap().len();
+        assert!(len > 0, "le fichier de verrou doit contenir un marqueur");
     }
 }
