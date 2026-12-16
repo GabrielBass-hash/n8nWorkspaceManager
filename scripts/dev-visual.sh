@@ -18,7 +18,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKSPACE_DIR="$ROOT/rust/n8n-launcher-workspace"
+WORKSPACE_DIR="$ROOT"
 CRATE_DIR="$WORKSPACE_DIR/n8n-launcher"
 SANDBOX="${SANDBOX:-${TMPDIR:-/tmp}/n8n-launcher-visual}"
 COUNT=2

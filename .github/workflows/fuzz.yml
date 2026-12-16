@@ -18,7 +18,7 @@ jobs:
         target: [redaction, exports, container_labels]
     defaults:
       run:
-        working-directory: rust/n8n-launcher-workspace/fuzz
+        working-directory: ./fuzz
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -26,7 +26,7 @@ jobs:
         run: rustup target add x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust/n8n-launcher-workspace
+          workspaces: .
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@v2
         with:

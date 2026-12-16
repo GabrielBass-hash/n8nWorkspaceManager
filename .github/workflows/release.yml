@@ -37,7 +37,7 @@ jobs:
         id: check
         shell: bash
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/n8n-launcher-workspace/Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           if [ -z "$version" ]; then
             echo "Could not read the workspace version" >&2
             exit 1
@@ -58,13 +58,13 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: rust/n8n-launcher-workspace
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust/n8n-launcher-workspace
+          workspaces: .
       - name: Run cargo audit (release gate)
         run: cargo audit
 
@@ -90,13 +90,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: rust/n8n-launcher-workspace
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust/n8n-launcher-workspace
+          workspaces: .
       - name: Read version
         id: version
         shell: bash
@@ -132,7 +132,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.name.outputs.name }}
-          path: rust/n8n-launcher-workspace/dist/${{ steps.name.outputs.name }}
+          path: dist/${{ steps.name.outputs.name }}
           if-no-files-found: error
 
   checksum:
@@ -145,7 +145,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/n8n-launcher-workspace/Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Download all versioned binaries
         uses: actions/download-artifact@v4
@@ -174,7 +174,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/n8n-launcher-workspace/Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Download all artifacts (binaries + checksums)
         uses: actions/download-artifact@v4

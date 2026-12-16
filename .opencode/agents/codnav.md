@@ -8,7 +8,7 @@ permission:
   websearch: deny
 ---
 
-Locate code in the Rust launcher (`rust/n8n-launcher-workspace/n8n-launcher`).
+Locate code in the Rust launcher (`n8n-launcher`).
 You have no write and no shell tools: you return **locations**, never patches,
 and never file contents.
 
@@ -18,7 +18,7 @@ Stop at the first step that answers the question.
 
 1. `grep` for a literal identifier or a string.
 2. `Grep` with a symbol name to find its definition and every reference.
-3. `Glob` over `rust/n8n-launcher-workspace/n8n-launcher/src/**/*.rs` to find the
+3. `Glob` over `n8n-launcher/src/**/*.rs` to find the
    module that owns a behaviour before opening any of them.
 4. Read a line range, never a whole file when a range will do.
 

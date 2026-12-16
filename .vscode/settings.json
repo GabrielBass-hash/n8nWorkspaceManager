@@ -1,6 +1,6 @@
 {
   "rust-analyzer.linkedProjects": [
-    "rust/n8n-launcher-workspace/Cargo.toml"
+    "Cargo.toml"
   ],
   "rust-analyzer.cargo.buildScripts.enable": true,
   "files.watcherExclude": {

@@ -17,13 +17,13 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: rust/n8n-launcher-workspace
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust/n8n-launcher-workspace
+          workspaces: .
       - name: Install cargo-mutants
         uses: taiki-e/install-action@v2
         with:
@@ -40,5 +40,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mutants-out
-          path: rust/n8n-launcher-workspace/mutants.out
+          path: mutants.out
           if-no-files-found: warn

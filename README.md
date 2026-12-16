@@ -3,7 +3,7 @@
 Cross-platform launcher for isolated n8n workspaces, rewritten in Rust.
 Windows / macOS / Linux. Version **6.0.0**.
 
-The whole application lives in `rust/n8n-launcher-workspace/`: a Cargo workspace
+The whole application lives in ``: a Cargo workspace
 (resolver 2, edition 2024, `rust-version = 1.90`) with a single member crate,
 `n8n-launcher`, and a single binary of the same name. The crate declares
 `default = ["gui"]`; the optional `gui` feature gates the iced shell. The former
@@ -163,7 +163,7 @@ the latest GitHub release and picks a compatible asset — all testable headless
 
 ## Module map
 
-All paths are relative to `rust/n8n-launcher-workspace/n8n-launcher/src/`.
+All paths are relative to `n8n-launcher/src/`.
 
 | Module | Role |
 |---|---|
@@ -189,11 +189,9 @@ tests; they self-skip when no daemon is available.
 Rust 1.92 or newer, with `cargo` from a stable toolchain.
 
 ```bash
-cd rust/n8n-launcher-workspace
 cargo nextest run --workspace --all-features   # 477 inline unit tests (exclut les intégrations Docker)
 cargo test --test docker_integration           # 3 tests; needs a Docker daemon
 cargo build --release
-cd ../..
 bash scripts/build.sh                        # copies the binary into dist/
 dist/n8n-launcher --self-test                # smoke-test that artifact
 ```
@@ -221,7 +219,7 @@ three OS. Versioned binaries are uploaded as artifacts.
 
 `.github/workflows/release.yml` fires only on pushes to `main` (or tag pushes).
 It reads the version from `[workspace.package]` in
-`rust/n8n-launcher-workspace/Cargo.toml`, compares it with the last `v<version>`
+`Cargo.toml`, compares it with the last `v<version>`
 tag, and builds and publishes only when the version has changed. The version is
 single-source SemVer: the crate inherits it through `version.workspace = true`.
 Bump it by hand; there is no automatic bump.
