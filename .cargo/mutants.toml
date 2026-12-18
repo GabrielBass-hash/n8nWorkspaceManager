@@ -1,0 +1,17 @@
+# cargo-mutants configuration — read by default from `.cargo/mutants.toml`.
+#
+# Exclusions here are mutants that are inherently undetectable on the CI
+# platform (Linux) and are documented in source, not gaps in test coverage.
+# See `impl Drop for FileLock` in n8n-launcher/src/core/filelock.rs.
+
+exclude_re = [
+    # n8n-launcher/src/core/filelock.rs:103:9 — replace <impl Drop for FileLock>::drop with ()
+    #
+    # The mutant removes the body of `FileLock::drop` (which calls `release()`).
+    # On Linux, closing the `File` descriptor when the `FileLock` struct is
+    # dropped always releases the `flock` regardless of what `Drop::drop` did,
+    # so an empty `Drop` is functionally equivalent here. The difference only
+    # appears on Windows, which the CI (ubuntu-latest) does not run.
+    # Anchored to the file but not to line/column so it survives line drift.
+    '^n8n-launcher/src/core/filelock\.rs:.*replace <impl Drop for FileLock>::drop with \(\)',
+]
