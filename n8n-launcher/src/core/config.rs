@@ -715,4 +715,87 @@ mod tests {
         #[cfg(unix)]
         assert_db_files_0600(&db);
     }
+
+    #[test]
+    fn test_migrate_legacy_imports_json_into_sqlite() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let legacy = tmpdir.path().join("config.json");
+        std::fs::write(
+            &legacy,
+            r#"{"owner_email":"legacy@example.com","owner_password":"Pass123","work_dir":"/tmp/legacy-work","github_token":"ghp_legacy","workspaces":[]}"#,
+        )
+        .unwrap();
+
+        let db_path = tmpdir.path().join("launcher.db");
+        assert!(!db_path.exists());
+
+        let mut store = test_config_store(tmpdir.path());
+        store.path = db_path.clone();
+        store.legacy_json = Some(legacy);
+
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.owner_email, "legacy@example.com");
+        assert_eq!(loaded.github_token.as_deref(), Some("ghp_legacy"));
+        assert!(
+            db_path.exists(),
+            "migration should have created the SQLite database"
+        );
+    }
+
+    #[test]
+    fn test_backup_unreadable_renames_corrupt_config() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let db_path = tmpdir.path().join("launcher.db");
+        std::fs::write(&db_path, "not a sqlite database").unwrap();
+
+        let mut store = test_config_store(tmpdir.path());
+        store.path = db_path.clone();
+
+        store.backup_unreadable().unwrap();
+
+        assert!(
+            !db_path.exists(),
+            "the corrupt file should have been renamed away"
+        );
+        let backups: Vec<_> = std::fs::read_dir(tmpdir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .contains("launcher.db.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "exactly one backup should be created");
+    }
+
+    #[test]
+    fn test_save_creates_missing_parent_directory() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let nested = tmpdir.path().join("a").join("b").join("launcher.db");
+        assert!(!nested.parent().unwrap().exists());
+
+        let store = ConfigStore::new(&nested);
+        let config = AppConfig::new(
+            "owner@example.com".to_string(),
+            "Password123".to_string(),
+            tmpdir.path().join("work"),
+        );
+        store.save(&config).unwrap();
+        assert!(nested.exists(), "save should create the parent directory");
+
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.owner_email, "owner@example.com");
+    }
+
+    #[test]
+    fn test_config_pragma_surfaces_sql_errors() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let conn = rusqlite::Connection::open(tmpdir.path().join("pragma.db")).unwrap();
+        let result = config_pragma(&conn, "SELECT * FROM table_that_does_not_exist_xyz");
+        assert!(
+            result.is_err(),
+            "config_pragma should not swallow SQL errors"
+        );
+    }
 }

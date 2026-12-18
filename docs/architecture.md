@@ -4,8 +4,8 @@ Module map of the Rust launcher. Read this when you need to know **which file
 owns a behaviour** before opening it. `AGENTS.md` stays the source of truth for
 conventions, commands and known gaps; this file only describes structure.
 
-- Crate: `rust/n8n-launcher-workspace/n8n-launcher` (library + binary, `default = ["gui"]`).
-- Version: `rust/n8n-launcher-workspace/Cargo.toml` → `[workspace.package]`.
+- Crate: `n8n-launcher` (library + binary, `default = ["gui"]`).
+- Version: `Cargo.toml` → `[workspace.package]`.
 - Runtime: edition 2024, `rust-version = 1.90`, iced 0.14, rusqlite (bundled), reqwest.
 
 ## Layering
@@ -138,4 +138,4 @@ SQLite directly. All logging goes through tracing + `monitoring`, where
 | `cargo fmt --check && cargo clippy --workspace --all-features -- -D warnings` | lint gate (matches CI) |
 | `dist/n8n-launcher --self-test` | iced window smoke test (Xvfb on Linux CI) |
 
-Run everything from `rust/n8n-launcher-workspace/`.
+Run everything from repo root.

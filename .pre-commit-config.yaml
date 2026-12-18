@@ -22,25 +22,25 @@ repos:
         name: cargo fmt --check
         entry: sh
         language: system
-        args: ["-c", "cd rust/n8n-launcher-workspace && cargo fmt --check"]
+        args: ["-c", "cargo fmt --check"]
         files: \.rs$
       - id: cargo-clippy
         name: cargo clippy -D warnings
         entry: sh
         language: system
-        args: ["-c", "cd rust/n8n-launcher-workspace && cargo clippy --workspace --all-features --all-targets -- -D warnings"]
+        args: ["-c", "cargo clippy --workspace --all-features --all-targets -- -D warnings"]
         files: \.rs$
       - id: cargo-test-lib
         name: cargo test --lib (workspace, nextest si présent)
         entry: sh
         language: system
-        args: ["-c", "cd rust/n8n-launcher-workspace && (command -v cargo-nextest >/dev/null && cargo nextest run --lib --workspace --all-features || cargo test --lib --workspace --all-features)"]
+        args: ["-c", "(command -v cargo-nextest >/dev/null && cargo nextest run --lib --workspace --all-features || cargo test --lib --workspace --all-features)"]
         files: \.rs$
       - id: cargo-machete
         name: cargo machete (dépendances inutilisées)
         entry: sh
         language: system
-        args: ["-c", "cd rust/n8n-launcher-workspace && cargo machete"]
+        args: ["-c", "cargo machete"]
         files: Cargo\.toml$
 
   - repo: local
@@ -49,6 +49,6 @@ repos:
         name: jscpd duplicate detection (seuil 5%)
         entry: sh
         language: system
-        args: ["-c", "cd rust/n8n-launcher-workspace && npx jscpd ./n8n-launcher/src --min-lines 5 --threshold 5"]
+        args: ["-c", "npx jscpd ./n8n-launcher/src --min-lines 5 --threshold 5"]
         files: \.rs$
         pass_filenames: false

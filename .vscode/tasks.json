@@ -7,7 +7,7 @@
       "command": "cargo build",
       "args": [
         "--manifest-path",
-        "${workspaceFolder}/rust/n8n-launcher-workspace/Cargo.toml",
+        "${workspaceFolder}/Cargo.toml",
         "--bin=n8n-launcher"
       ],
       "group": {
@@ -22,7 +22,7 @@
       "command": "cargo test",
       "args": [
         "--manifest-path",
-        "${workspaceFolder}/rust/n8n-launcher-workspace/Cargo.toml",
+        "${workspaceFolder}/Cargo.toml",
         "--workspace",
         "--all-features"
       ],
@@ -38,7 +38,7 @@
       "command": "cargo build",
       "args": [
         "--manifest-path",
-        "${workspaceFolder}/rust/n8n-launcher-workspace/Cargo.toml",
+        "${workspaceFolder}/Cargo.toml",
         "--workspace",
         "--release"
       ],

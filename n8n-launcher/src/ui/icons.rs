@@ -52,7 +52,7 @@ impl Icon {
             Self::Folder => include_bytes!("../../assets/icons/folder.svg"),
             Self::Close => include_bytes!("../../assets/icons/close.svg"),
             Self::Clock => include_bytes!("../../assets/icons/clock.svg"),
-            Self::Chevron => include_bytes!("../assets/icons/chevron.svg"),
+            Self::Chevron => include_bytes!("../../assets/icons/chevron.svg"),
         }
     }
 }

@@ -2,7 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "cargo"
     # Le verrou et les manifests Cargo vivent à la racine du workspace Rust.
-    directory: "/rust/n8n-launcher-workspace"
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"

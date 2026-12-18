@@ -35,7 +35,6 @@ build/
 
 # Generated reports
 /report/
-/rust/n8n-launcher-workspace/report/
 
 # OS noise
 .DS_Store

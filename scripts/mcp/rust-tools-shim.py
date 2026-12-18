@@ -31,7 +31,7 @@ Exemple (voir `.vscode/mcp.json`) :
 
     python3 scripts/mcp/rust-tools-shim.py \
         .opencode/mcp/rust-mcp-server/bin/rust-mcp-server \
-        --workspace rust/n8n-launcher-workspace
+        --workspace .
 
 À supprimer dès que `rust-mcp-server` embarque rmcp >= 3.8.
 """

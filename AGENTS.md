@@ -4,9 +4,9 @@
 
 | Command | Purpose |
 |---------|---------|
-| `cd rust/n8n-launcher-workspace && cargo test --workspace --all-features` | Run all 142 unit tests |
-| `cd rust/n8n-launcher-workspace && cargo test --test docker_integration` | Run 3 Docker integration tests (needs Docker daemon) |
-| `cd rust/n8n-launcher-workspace && cargo build --release` | Release build (default `gui` feature enabled) |
+| `cargo test --workspace --all-features` | Run all 142 unit tests |
+| `cargo test --test docker_integration` | Run 3 Docker integration tests (needs Docker daemon) |
+| `cargo build --release` | Release build (default `gui` feature enabled) |
 | `bash scripts/build.sh` | Build + versioned binary in `dist/` + SHA256 + `--self-test` |
 | `cargo fmt --check && cargo clippy --workspace --all-features -- -D warnings` | Lint (matches CI) |
 | `cargo nextest run --workspace --all-features` | Tests (nextest, isole chaque test, exclut les intégrations Docker) |
@@ -18,41 +18,44 @@
 ## Project Structure
 
 ```
-n8n-launcher/
-├── rust/n8n-launcher-workspace/        # Cargo workspace (resolver=2, edition=2024)
-│   ├── Cargo.toml                      # version = "6.0.0" (single source of truth)
-│   ├── n8n-launcher/                   # Single crate, single binary
-│   │   ├── Cargo.toml                  # version.workspace = true, publish = false
-│   │   ├── src/
-│   │   │   ├── main.rs                 # Entry: lock → journal → config → GUI → shutdown
-│   │   │   ├── app/                    # iced shell, signals, first-launch wizard
-│   │   │   ├── core/                   # config, models, paths, filelock, templates
-│   │   │   ├── database/               # credentials, migrations, layout
-│   │   │   ├── docker/                 # compose rendering, CLI wrapper
-│   │   │   ├── git/                    # per-workspace git ops (dev branch, reentrant lock)
-│   │   │   ├── github/                 # REST client, token resolution (stub)
-│   │   │   ├── monitoring/             # EventStore (SQLite), redaction, bootstrap
-│   │   │   ├── n8n/                    # HTTP client, owner bootstrap, scopes, import/export
-│   │   │   ├── platform/               # ports, updater, update_flow (injected callbacks)
-│   │   │   ├── remote/                 # SSH, generated hook/deploy.py, server status
-│   │   │   ├── ui/                     # iced components, screens, theme, icons
-│   │   │   └── workspaces/             # lifecycle controller, status, close, CI harness
-│   │   └── tests/
-│   │       └── docker_integration.rs   # 3 tests; auto-skips without Docker daemon
-│   └── scripts/build.sh                # Called by root scripts/build.sh
-├── scripts/build.sh                    # Root entry → delegates to workspace script
-├── .github/workflows/
-│   ├── rust.yml                        # CI: lint → test (matrix) → integration → release-smoke
-│   └── release.yml                     # Release: version-check → audit → build → checksum → GH Release
-├── .pre-commit-config.yaml             # cargo-fmt, cargo-clippy, cargo-test-lib
-└── opencode.json                       # MCP servers, watcher ignores, instructions = ["AGENTS.md"]
+n8n-launcher/                   # Single crate, single binary
+├── Cargo.toml                  # version.workspace = true, publish = false
+├── assets/
+│   ├── icons/*.svg
+│   └── browser/n8n-theme.css
+├── src/
+│   ├── app/                    # iced shell, signals, first-launch wizard
+│   ├── core/                   # config, models, paths, filelock, templates
+│   ├── database/               # credentials, migrations, layout
+│   ├── docker/                 # compose rendering, CLI wrapper
+│   ├── git/                    # per-workspace git ops (dev branch, reentrant lock)
+│   ├── github/                 # REST client, token resolution (stub)
+│   ├── monitoring/             # EventStore (SQLite), redaction, bootstrap
+│   ├── n8n/                    # HTTP client, owner bootstrap, scopes, import/export
+│   ├── platform/               # ports, updater, update_flow (injected callbacks)
+│   ├── remote/                 # SSH, generated hook/deploy.py, server status
+│   ├── ui/                     # iced components, screens, theme, icons
+│   └── workspaces/             # lifecycle controller, status, close, CI harness
+├── tests/
+│   └── docker_integration.rs   # 3 tests; auto-skips without Docker daemon
+Cargo.toml                      # version = "6.0.0" (workspace, single source of truth)
+Cargo.lock
+deny.toml
+bacon.toml
+fuzz/
+scripts/
+└── build.sh
+.github/
+└── workflows/
+    ├── rust.yml
+    └── release.yml
 ```
 
 ## Key Conventions
 
 - **Single workspace crate** — `n8n-launcher` is both library and binary; `default = ["gui"]` so `cargo build` produces runnable GUI
-- **Version lives in** `rust/n8n-launcher-workspace/Cargo.toml` `[workspace.package]` — bump by hand; release.yml compares to last `v<version>` tag
-- **All paths are relative to workspace root** (`rust/n8n-launcher-workspace/`) in CI and scripts
+- **Version lives in** `Cargo.toml` `[workspace.package]` — bump by hand; release.yml compares to last `v<version>` tag
+- **All paths are relative to workspace root** (repo root) in CI and scripts
 - **Pre-commit runs from repo root** but executes inside workspace directory (see `.pre-commit-config.yaml`)
 - **French labels** in status/enum strings (`workspaces/status.rs`, CI rationale) — intentional for target audience
 - **Generated files are marker-commented** — CI harness (`.github/workflows/n8n-ci.yml`), remote hook/deploy.py, templates — do not edit by hand
@@ -81,7 +84,7 @@ n8n-launcher/
 
 ## Development Workflow
 
-1. **Edit code** in `rust/n8n-launcher-workspace/n8n-launcher/src/`
+1. **Edit code** in `n8n-launcher/src/`
 2. **Run tests**: `cargo nextest run --workspace --all-features` (ou `cargo test --workspace --all-features` si nextest absent). Les intégrations Docker/SSH sont exclues du run standard et passent dans le job CI `integration`.
 3. **Lint**: `cargo fmt --check && cargo clippy --workspace --all-features --all-targets -- -D warnings`
 4. **Dépendances**: `cargo machete` (aucune dépendance déclarée mais inutilisée)

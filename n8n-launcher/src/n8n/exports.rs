@@ -184,6 +184,9 @@ mod tests {
         assert_eq!(_safe_name("Mon Workflow!"), "Mon_Workflow_");
         assert_eq!(_safe_name(""), "workflow");
         assert_eq!(_safe_name("   "), "workflow");
+        // Le tiret et le souligné sont des caractères sûrs, conservés tels quels.
+        assert_eq!(_safe_name("Mon-Workflow"), "Mon-Workflow");
+        assert_eq!(_safe_name("Mon_Workflow"), "Mon_Workflow");
     }
 
     #[test]
@@ -372,5 +375,40 @@ mod tests {
         ];
         assert_eq!(WORKFLOW_KEYS, expected);
         assert_eq!(WORKFLOW_KEYS.len(), 9);
+    }
+
+    #[test]
+    fn test_export_path_is_canonical() {
+        let root = PathBuf::from("/tmp/exports");
+        let p = export_path(&root, "Mon Workflow", "42");
+        assert_eq!(p, root.join("n8nPipelines").join("Mon_Workflow-42.json"));
+        assert!(!p.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn test_load_export_reads_valid_workflow() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let root = tmpdir.path();
+        std::fs::create_dir_all(root.join("n8nPipelines")).unwrap();
+        std::fs::write(
+            root.join("n8nPipelines/Meteo-42.json"),
+            r#"{"name":"Meteo","nodes":[{"id":"1","type":"n8n-nodes-base.webhook"}]}"#,
+        )
+        .unwrap();
+
+        let body = load_export(root, "n8nPipelines/Meteo-42.json").unwrap();
+        assert_eq!(body.get("name").and_then(|v| v.as_str()), Some("Meteo"));
+        assert!(body.get("nodes").is_some());
+
+        // Fichier absent -> None.
+        assert!(load_export(root, "n8nPipelines/missing.json").is_none());
+
+        // JSON sans champ "nodes" -> pas un export de workflow -> None.
+        std::fs::write(
+            root.join("n8nPipelines/NotAWorkflow-1.json"),
+            r#"{"name":"x"}"#,
+        )
+        .unwrap();
+        assert!(load_export(root, "n8nPipelines/NotAWorkflow-1.json").is_none());
     }
 }
