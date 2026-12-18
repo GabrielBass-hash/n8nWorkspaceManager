@@ -74,6 +74,25 @@ pub struct GitCardStatus {
     pub behind: i32,
 }
 
+/// État CI/CD synthétique affiché sur la face CI d'une carte workspace.
+///
+/// Tous les champs sont dérivés d'une lecture locale synchrone (fichiers harness
+/// + dernier run GitHub si token/repo dispo) : le flip de la carte doit être
+/// instantané, sans attendre de requête réseau bloquante.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CiCardStatus {
+    /// Harness CI présent (fichier .github/workflows/n8n-ci.yml existe).
+    pub enabled: bool,
+    /// Nom du fichier de workflow détecté.
+    pub workflow_file: Option<String>,
+    /// Nombre de pipelines sélectionnés pour la CI.
+    pub selected_count: usize,
+    /// Statut du dernier run GitHub Actions (success, failure, pending, etc.).
+    pub last_run_status: Option<String>,
+    /// Horodatage du dernier run.
+    pub last_run_at: Option<String>,
+}
+
 /// Retourne une copie de *value* dans laquelle tout jeton potentiel a été
 /// masqué, pour qu'un `Debug` ne puisse pas révéler de secret.
 ///
@@ -288,6 +307,31 @@ mod tests {
         assert_eq!(a, a.clone());
         let mut c = a.clone();
         c.dirty = true;
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn ci_card_status_default() {
+        let status = CiCardStatus::default();
+        assert!(!status.enabled);
+        assert!(status.workflow_file.is_none());
+        assert_eq!(status.selected_count, 0);
+        assert!(status.last_run_status.is_none());
+        assert!(status.last_run_at.is_none());
+    }
+
+    #[test]
+    fn ci_card_status_equality() {
+        let a = CiCardStatus {
+            enabled: true,
+            workflow_file: Some(".github/workflows/n8n-ci.yml".to_string()),
+            selected_count: 3,
+            last_run_status: Some("success".to_string()),
+            last_run_at: Some("2026-12-01T10:00:00Z".to_string()),
+        };
+        assert_eq!(a, a.clone());
+        let mut c = a.clone();
+        c.enabled = false;
         assert_ne!(a, c);
     }
 }

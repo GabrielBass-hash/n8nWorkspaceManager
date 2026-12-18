@@ -87,7 +87,11 @@ fn content(state: &LauncherState) -> Element<'_, Message> {
                 &state.workspaces_screen,
                 &state.workspaces,
                 &state.workspaces_screen.flipped,
+                &state.workspaces_screen.flipped_ci,
                 &state.git_statuses,
+                &state.ci_statuses,
+                &state.ci_available,
+                &state.ci_selection,
                 state.token_present,
             )
         }

@@ -5,7 +5,7 @@
 //! appel au manager qui peut bloquer passe par `spawn_blocking` (`blocking`).
 //! **Aucune logique de présentation ici.**
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -124,6 +124,7 @@ pub fn run_gui(
         let demo = new_state.clone();
         let occupee = new_state.clone();
         let filtree = new_state.clone();
+        let demo_for_gitci = demo.clone();
 
         iced_mcp::attach(app)
             .state(describe)
@@ -159,6 +160,39 @@ pub fn run_gui(
                     let mut state = filtree();
                     state.workspaces_screen.filter = Some(WorkspaceState::RUNNING);
                     state.workspaces_screen.search = "zzz".to_string();
+                    Ok(state)
+                },
+            )
+            .fixture(
+                "git-ci-pret",
+                "Git + CI prêt : dépôts initialisés avec remote, workflows d'exemple, harness CI généré. Idéal pour tester les flips Git et CI/CD.",
+                move |_args| {
+                    let mut state = demo_for_gitci();
+                    for ws in &state.workspaces {
+                        // Git card status : dépôt initialisé, remote configuré, branche dev, propre.
+                        state.git_statuses.insert(
+                            ws.id.clone(),
+                            GitCardStatus {
+                                initialized: true,
+                                remote: true,
+                                branch_dev: true,
+                                dirty: false,
+                                ahead: 0,
+                                behind: 0,
+                            },
+                        );
+                        // CI card status : CI activée, workflow présent, 3 pipelines sélectionnées.
+                        state.ci_statuses.insert(
+                            ws.id.clone(),
+                            crate::workspaces::status_data::CiCardStatus {
+                                enabled: true,
+                                workflow_file: Some(".github/workflows/n8n-ci.yml".to_string()),
+                                selected_count: 3,
+                                last_run_status: Some("success".to_string()),
+                                last_run_at: Some("2026-12-18T10:00:00Z".to_string()),
+                            },
+                        );
+                    }
                     Ok(state)
                 },
             )
@@ -218,6 +252,12 @@ pub struct LauncherState {
     pub browser_children: HashMap<String, tokio::process::Child>,
     /// Cache d'état Git par workspace (pour le flip instantané des cartes).
     pub git_statuses: HashMap<String, GitCardStatus>,
+    /// Cache d'état CI/CD par workspace (pour le flip instantané des cartes).
+    pub ci_statuses: HashMap<String, crate::workspaces::status_data::CiCardStatus>,
+    /// Workflows CI découverts sur disque par workspace (sélection fine).
+    pub ci_available: HashMap<String, Vec<String>>,
+    /// Sélection utilisateur en cours (chemins relatifs cochés).
+    pub ci_selection: HashMap<String, HashSet<String>>,
     /// Token GitHub présent dans la config (pour l'item « Token » de la checklist).
     pub token_present: bool,
     /// Attente de la fin de `gh auth login` (polling de détection du token).
@@ -246,6 +286,9 @@ impl Default for LauncherState {
             window_id: None,
             browser_children: HashMap::new(),
             git_statuses: HashMap::new(),
+            ci_statuses: HashMap::new(),
+            ci_available: HashMap::new(),
+            ci_selection: HashMap::new(),
             token_present: false,
             awaiting_gh_login: false,
             gh_login_started: None,
@@ -328,6 +371,60 @@ impl LauncherState {
             }
         }
         self.git_statuses = git_statuses;
+
+        // Cache d'état CI/CD pour les workspaces qui ont git.enabled (repo prêt pour CI).
+        let mut ci_statuses = HashMap::new();
+        for ws in &self.workspaces {
+            if ws.git.enabled {
+                let git_status = self.git_statuses.get(&ws.id);
+                let git_ready = git_status
+                    .map(|g| g.initialized && g.remote)
+                    .unwrap_or(false);
+                if git_ready {
+                    // Récupérer le token GitHub pour les appels API
+                    let token = configured.clone().or_else(|| {
+                        crate::github::auth::resolve_github_token(configured.as_deref())
+                    });
+                    let ci_status = crate::workspaces::ci::ci_status(
+                        &ws.workflows_dir,
+                        ws.git.remote_url.as_deref(),
+                        token.as_deref(),
+                    );
+                    ci_statuses.insert(
+                        ws.id.clone(),
+                        crate::workspaces::status_data::CiCardStatus {
+                            enabled: ci_status.enabled.unwrap_or(false),
+                            workflow_file: ci_status.workflow_file,
+                            selected_count: ci_status.selected_count.unwrap_or(0),
+                            last_run_status: ci_status.last_run_status,
+                            last_run_at: ci_status.last_run_at,
+                        },
+                    );
+                } else {
+                    // Repo pas prêt : status CI vide (ne sera pas affiché tant que repo pas prêt)
+                    ci_statuses.insert(
+                        ws.id.clone(),
+                        crate::workspaces::status_data::CiCardStatus::default(),
+                    );
+                }
+            }
+        }
+        self.ci_statuses = ci_statuses;
+
+        // Workflows CI disponibles et sélection utilisateur par workspace.
+        let mut ci_available = HashMap::new();
+        let mut ci_selection = HashMap::new();
+        for ws in &self.workspaces {
+            if ws.git.enabled {
+                let available = crate::workspaces::ci::collect_workflows(&ws.workflows_dir);
+                ci_available.insert(ws.id.clone(), available.clone());
+                // Charge la sélection persistée depuis tests.json si présent.
+                let selected = crate::workspaces::ci::read_selection(&ws.workflows_dir);
+                ci_selection.insert(ws.id.clone(), selected);
+            }
+        }
+        self.ci_available = ci_available;
+        self.ci_selection = ci_selection;
 
         // Email propriétaire lu une fois, jamais dans `view`.
         if let Some(store) = &self.store
@@ -847,6 +944,7 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
             screens::workspaces::update(&mut state.workspaces_screen, &msg);
         }
         WorkspaceMessage::ConfirmGitReset(id) => {
+            screens::workspaces::update(&mut state.workspaces_screen, &msg);
             state.workspaces_screen.busy.insert(id.clone());
             return workspace_op(state, id, "Réinitialisation Git", move |manager, id| {
                 manager.reset_git(id).map_err(WorkspaceOpError::Other)
@@ -905,8 +1003,41 @@ fn update_workspaces(state: &mut LauncherState, msg: WorkspaceMessage) -> iced::
                             .map_err(WorkspaceOpError::Other)
                     });
                 }
+                WorkspaceAction::EnableCi => {
+                    state.workspaces_screen.busy.insert(id.clone());
+                    return workspace_op(state, id, "Activation CI", move |manager, id| {
+                        let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                        manager.enable_ci(&ws).map_err(WorkspaceOpError::Other)?;
+                        Ok(())
+                    });
+                }
+                WorkspaceAction::DisableCi => {
+                    state.workspaces_screen.busy.insert(id.clone());
+                    return workspace_op(state, id, "Désactivation CI", move |manager, id| {
+                        let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                        manager.disable_ci(&ws).map_err(WorkspaceOpError::Other)?;
+                        Ok(())
+                    });
+                }
                 _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
             }
+        }
+        WorkspaceMessage::SaveCiSelection(id) => {
+            state.workspaces_screen.busy.insert(id.clone());
+            let selection = state
+                .workspaces_screen
+                .ci_selection
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            state.ci_selection.insert(id.clone(), selection.clone());
+            return workspace_op(state, id, "Sauvegarde sélection CI", move |manager, id| {
+                let ws = manager.find(id).map_err(WorkspaceOpError::Other)?;
+                manager
+                    .set_ci_selection(&ws, &selection)
+                    .map_err(WorkspaceOpError::Other)?;
+                Ok(())
+            });
         }
         _ => screens::workspaces::update(&mut state.workspaces_screen, &msg),
     }

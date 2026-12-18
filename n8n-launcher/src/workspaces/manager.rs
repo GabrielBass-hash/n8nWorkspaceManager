@@ -11,6 +11,7 @@ use crate::docker::manager::{DockerManager, compose_project_name};
 use crate::remote::deploy::{PENDING_EXECUTION_STATUSES, TERMINAL_EXECUTION_STATUSES};
 use crate::workspaces::ci;
 use crate::workspaces::status_data::{CiStatus, DbStatus};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,6 +23,7 @@ mod tests {
     use crate::test_manager;
     use crate::test_support::MockN8nServer;
     use std::collections::HashMap;
+
     use std::path::Path;
 
     // =========================================================================
@@ -1050,12 +1052,18 @@ impl WorkspaceManager {
         let ws = self.find(workspace_id)?;
 
         if let Some(url) = ws.git.remote_url.as_deref() {
-            // Sans jeton, impossible de supprimer le distant : on refuse pour
-            // préserver la cohérence plutôt que de supprimer le local seul.
-            let token = token
-                .ok_or_else(|| "Token GitHub requis pour supprimer le dépôt distant".to_string())?;
-            crate::github::auth::gh_delete_repo(url, token)
-                .map_err(|e| format!("Suppression du dépôt distant impossible : {e}"))?;
+            // Si c'est un dépôt GitHub distant, essayer de le supprimer via `gh`.
+            // Si l'URL n'est pas une URL GitHub (ex: bare repo local dans le bac à
+            // sable visuel), on skippe simplement cette étape : le `.git` local
+            // sera supprimé quand même, ce qui est le but de la réinitialisation.
+            if crate::workspaces::ci::github_repo_path(Some(url)).is_some() {
+                // Sans jeton, impossible de supprimer le distant : on refuse pour
+                // préserver la cohérence plutôt que de supprimer le local seul.
+                let token = token
+                    .ok_or_else(|| "Token GitHub requis pour supprimer le dépôt distant".to_string())?;
+                crate::github::auth::gh_delete_repo(url, token)
+                    .map_err(|e| format!("Suppression du dépôt distant impossible : {e}"))?;
+            }
         }
 
         crate::git::manager::remove_local_git_dir(&ws.workflows_dir)?;
@@ -1510,6 +1518,19 @@ impl WorkspaceManager {
             .map_err(|e| e.to_string())?;
         let updated = self.find(&id)?;
         self.notify_workspace_changed(&updated);
+        Ok(updated)
+    }
+
+    /// Persiste la sélection fine des pipelines CI (fichier ``tests.json``).
+    pub fn set_ci_selection(
+        &self,
+        workspace: &Workspace,
+        selected: &HashSet<String>,
+    ) -> Result<Workspace, String> {
+        crate::workspaces::ci::write_selection(&workspace.workflows_dir, selected);
+        let id = workspace.id.clone();
+        self.notify_workspace_changed(workspace);
+        let updated = self.find(&id)?;
         Ok(updated)
     }
 
@@ -2438,8 +2459,9 @@ mod git_sync_tests {
         assert!(manager.find("ws-reset").unwrap().git.enabled);
     }
 
-    // Remote non-GitHub : la suppression distante échoue, donc on conserve le
-    // `.git` local plutôt que de casser la cohérence.
+    // Remote non-GitHub : on ne peut pas supprimer le distant via `gh`, donc on
+    // skippe cette étape et on réussit quand même la réinitialisation (le `.git`
+    // local est supprimé).
     #[test]
     fn test_reset_git_with_non_github_remote_keeps_local_git() {
         let (manager, tmpdir) = test_manager!();
@@ -2451,7 +2473,10 @@ mod git_sync_tests {
         git_add_remote(&wdir, "origin", &url);
         seed_workspace(&manager, "ws-reset", wdir.clone(), true, Some(url));
         let result = manager.reset_git_with_token("ws-reset", Some("dummy"));
-        assert!(result.is_err());
-        assert!(wdir.join(".git").exists());
+        assert!(result.is_ok());
+        assert!(!wdir.join(".git").exists(), "le .git local doit être supprimé");
+        let ws = manager.find("ws-reset").unwrap();
+        assert!(!ws.git.enabled);
+        assert!(ws.git.remote_url.is_none());
     }
 }

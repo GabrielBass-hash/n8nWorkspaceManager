@@ -48,28 +48,36 @@ export N8N_LAUNCHER_VISUAL_WORK_DIR="$SANDBOX/work"
 mkdir -p "$SANDBOX/bin" "$N8N_LAUNCHER_VISUAL_WORK_DIR" \
   "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 
-# --- Bouchon `docker` : aucun effet, jamais le vrai daemon -------------------
-# `up` échoue volontairement : une « Ouverture » de workspace ne démarre donc
-# aucun conteneur et n'ouvre aucun navigateur, mais l'erreur reste visible.
-cat > "$SANDBOX/bin/docker" <<EOF
+# --- Bouchon `docker` : simule un daemon pour tests CI/CD visuels -------------
+# Jamais le vrai daemon. `up` réussit (aucun conteneur mais l'UI voit le succès),
+# `ps` retourne des conteneurs "running" pour que les cartes d'aspect affichent
+# un état cohérent. Tous les appels sont consignés dans docker-calls.log.
+cat > "$SANDBOX/bin/docker" <<'EOF'
 #!/bin/sh
-echo "\$@" >> "$SANDBOX/docker-calls.log"
-case "\$1" in
+echo "$@" >> "$SANDBOX/docker-calls.log"
+case "$1" in
   --version) echo "Docker version 0.0.0 (bouchon bac à sable)"; exit 0 ;;
   info) exit 0 ;;
-  ps) exit 0 ;;
+  ps)
+    # `docker ps --format json` : retourne un conteneur "running" simulé.
+    if [ "$2" = "--format" ] && [ "$3" = "json" ]; then
+      echo '{"Service":"n8n","State":"running","ID":"abc123","Labels":{}}'
+    fi
+    exit 0 ;;
   compose)
     shift
-    while [ \$# -gt 0 ]; do
-      case "\$1" in
+    while [ $# -gt 0 ]; do
+      case "$1" in
         -f|-p|--format) shift 2 ;;
         *) break ;;
       esac
     done
-    case "\$1" in
-      ps) exit 0 ;;
+    case "$1" in
+      ps)
+        echo '{"Service":"n8n","State":"running","ID":"abc123","Labels":{"com.docker.compose.project":"n8n-ws-dev-1","com.docker.compose.service":"n8n"}}'
+        exit 0 ;;
       config) exit 0 ;;
-      up) echo "bac à sable : docker désactivé" >&2; exit 1 ;;
+      up) echo "bac à sable : docker up simulé (aucun vrai conteneur)" >&2; exit 0 ;;
       down) exit 0 ;;
       exec) cat > /dev/null; exit 0 ;;
     esac

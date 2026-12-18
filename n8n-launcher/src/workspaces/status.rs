@@ -348,10 +348,33 @@ pub fn git_tone(git: &crate::workspaces::status_data::GitCardStatus) -> StatusTo
     }
 }
 
+/// Ton de la pastille CI/CD d'une carte face CI.
+///
+/// Règle : CI non activée = erreur (repo prêt mais pas de CI) ; CI activée
+/// avec dernier run en échec = erreur ; CI activée avec run pending = alerte ;
+/// CI activée avec dernier run succès = actif ; sinon neutre.
+pub fn ci_tone(ci: &crate::workspaces::status_data::CiCardStatus, git_ready: bool) -> StatusTone {
+    if !git_ready {
+        StatusTone::Neutral // Repo pas prêt, pas d'info CI pertinente
+    } else if !ci.enabled {
+        StatusTone::Error // Repo prêt mais CI pas activée
+    } else if ci.last_run_status.as_deref() == Some("failure") {
+        StatusTone::Error
+    } else if ci.last_run_status.as_deref() == Some("pending")
+        || ci.last_run_status.as_deref() == Some("in_progress")
+    {
+        StatusTone::Pending
+    } else if ci.last_run_status.as_deref() == Some("success") {
+        StatusTone::Active
+    } else {
+        StatusTone::Neutral
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspaces::status_data::GitCardStatus;
+    use crate::workspaces::status_data::{CiCardStatus, GitCardStatus};
 
     #[test]
     fn test_state_label() {
@@ -669,5 +692,67 @@ mod tests {
         assert_eq!(card_primary_label(&running), "Arrêter");
         assert_eq!(card_primary_label(&starting), "Démarrage…");
         assert_eq!(card_primary_label(&error), "Réessayer");
+    }
+
+    #[test]
+    fn test_ci_tone_not_git_ready() {
+        let ci = CiCardStatus {
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(ci_tone(&ci, false), StatusTone::Neutral);
+    }
+
+    #[test]
+    fn test_ci_tone_not_enabled() {
+        let ci = CiCardStatus::default();
+        assert_eq!(ci_tone(&ci, true), StatusTone::Error);
+    }
+
+    #[test]
+    fn test_ci_tone_failure() {
+        let ci = CiCardStatus {
+            enabled: true,
+            last_run_status: Some("failure".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(ci_tone(&ci, true), StatusTone::Error);
+    }
+
+    #[test]
+    fn test_ci_tone_pending() {
+        let ci = CiCardStatus {
+            enabled: true,
+            last_run_status: Some("pending".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(ci_tone(&ci, true), StatusTone::Pending);
+
+        let ci = CiCardStatus {
+            enabled: true,
+            last_run_status: Some("in_progress".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(ci_tone(&ci, true), StatusTone::Pending);
+    }
+
+    #[test]
+    fn test_ci_tone_success() {
+        let ci = CiCardStatus {
+            enabled: true,
+            last_run_status: Some("success".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(ci_tone(&ci, true), StatusTone::Active);
+    }
+
+    #[test]
+    fn test_ci_tone_neutral() {
+        let ci = CiCardStatus {
+            enabled: true,
+            last_run_status: Some("cancelled".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(ci_tone(&ci, true), StatusTone::Neutral);
     }
 }

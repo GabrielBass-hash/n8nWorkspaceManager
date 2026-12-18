@@ -293,7 +293,7 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
         },
         border: iced::Border {
             color: BORDER,
-            width: 1.0,
+            width: 0.5,
             radius: Radius::MD.into(),
         },
         ..Default::default()

@@ -14,7 +14,7 @@ use crate::ui::components;
 use crate::ui::icons::Icon;
 use crate::ui::theme::{self, FontSize, Spacing};
 use crate::workspaces::status::{self, WorkspaceAction};
-use crate::workspaces::status_data::GitCardStatus;
+use crate::workspaces::status_data::{CiCardStatus, GitCardStatus};
 
 /// État propre à l'écran Workspaces.
 #[derive(Debug, Clone, Default)]
@@ -37,6 +37,10 @@ pub struct State {
     pub edit_name: String,
     /// Ids des cartes actuellement face Git (face arrière affichée).
     pub flipped: HashSet<String>,
+    /// Ids des cartes actuellement face CI/CD (face CI affichée).
+    pub flipped_ci: HashSet<String>,
+    /// Sélection CI fine par carte (chemins relatifs cochés).
+    pub ci_selection: HashMap<String, HashSet<String>>,
     /// Nom de repo saisi par carte dans la config Git inline.
     pub inline_git_repo_names: HashMap<String, String>,
 }
@@ -86,6 +90,12 @@ pub enum WorkspaceMessage {
     UndoWorkspaceOp,
     /// Basculer une carte face Git / face avant.
     ToggleGit(String),
+    /// Basculer une carte face CI/CD / face avant.
+    ToggleCiCd(String),
+    /// Cocher / décocher un workflow dans la sélection CI.
+    ToggleCiSelection { id: String, rel: String },
+    /// Persister la sélection CI fine sur disque.
+    SaveCiSelection(String),
     /// Configurer GitHub : `gh` CLI si présent, sinon URL pré-remplie.
     ConfigureGitHubAccess,
     /// Valider la configuration Git inline (nom de repo + initialisation).
@@ -131,6 +141,24 @@ pub fn update(state: &mut State, message: &WorkspaceMessage) {
             } else {
                 state.flipped.insert(id.clone());
             }
+        }
+        WorkspaceMessage::ToggleCiCd(id) => {
+            if state.flipped_ci.contains(id) {
+                state.flipped_ci.remove(id);
+            } else {
+                state.flipped_ci.insert(id.clone());
+            }
+        }
+        WorkspaceMessage::ToggleCiSelection { id, rel } => {
+            let sel = state.ci_selection.entry(id.clone()).or_default();
+            if sel.contains(rel) {
+                sel.remove(rel);
+            } else {
+                sel.insert(rel.clone());
+            }
+        }
+        WorkspaceMessage::SaveCiSelection(_id) => {
+            // La persistance est gérée par `app` via un Task (désactive le busy).
         }
         WorkspaceMessage::ConfigureGitHubAccess => {
             // Décision (gh CLI ou URL pré-remplie) prise par `app`.
@@ -206,7 +234,11 @@ pub fn view<'a>(
     state: &'a State,
     workspaces: &'a [Workspace],
     flipped: &'a HashSet<String>,
+    flipped_ci: &'a HashSet<String>,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
+    ci_statuses: &'a HashMap<String, crate::workspaces::status_data::CiCardStatus>,
+    ci_available: &'a HashMap<String, Vec<String>>,
+    ci_selection: &'a HashMap<String, HashSet<String>>,
     token_present: bool,
 ) -> Element<'a, Message> {
     let mut page = column![].spacing(Spacing::LG);
@@ -277,7 +309,17 @@ pub fn view<'a>(
         }
     } else {
         let cards: Vec<WorkspaceCard<'a>> = visible.iter().map(|ws| WorkspaceCard { ws }).collect();
-        page = page.push(grid(state, cards, flipped, git_statuses, token_present));
+        page = page.push(grid(
+            state,
+            cards,
+            flipped,
+            flipped_ci,
+            git_statuses,
+            ci_statuses,
+            ci_available,
+            ci_selection,
+            token_present,
+        ));
     }
 
     container(page).width(Length::Fill).into()
@@ -295,7 +337,11 @@ fn grid<'a>(
     state: &'a State,
     cards: Vec<WorkspaceCard<'a>>,
     flipped: &'a HashSet<String>,
+    flipped_ci: &'a HashSet<String>,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
+    ci_statuses: &'a HashMap<String, crate::workspaces::status_data::CiCardStatus>,
+    ci_available: &'a HashMap<String, Vec<String>>,
+    ci_selection: &'a HashMap<String, HashSet<String>>,
     token_present: bool,
 ) -> Element<'a, Message> {
     iced::widget::responsive(move |size: iced::Size| {
@@ -312,7 +358,17 @@ fn grid<'a>(
             let end = (i + cols).min(cards.len());
             let mut r = row![].spacing(Spacing::LG);
             for c in &cards[i..end] {
-                r = r.push(card_view(state, c.ws, flipped, git_statuses, token_present));
+                r = r.push(card_view(
+                    state,
+                    c.ws,
+                    flipped,
+                    flipped_ci,
+                    git_statuses,
+                    ci_statuses,
+                    ci_available,
+                    ci_selection,
+                    token_present,
+                ));
             }
             for _ in (end - i)..cols {
                 r = r.push(Space::new().width(Length::Fill));
@@ -335,11 +391,25 @@ fn card_view<'a>(
     state: &'a State,
     ws: &'a Workspace,
     flipped: &'a HashSet<String>,
+    flipped_ci: &'a HashSet<String>,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
-    token_present: bool,
+    ci_statuses: &'a HashMap<String, crate::workspaces::status_data::CiCardStatus>,
+    ci_available: &'a HashMap<String, Vec<String>>,
+    ci_selection: &'a HashMap<String, HashSet<String>>,
+    _token_present: bool,
 ) -> Element<'a, Message> {
-    let face = if flipped.contains(&ws.id) {
-        card_view_back(state, ws, git_statuses, token_present)
+    let face = if flipped_ci.contains(&ws.id) {
+        card_view_ci(
+            state,
+            ws,
+            ci_statuses,
+            git_statuses,
+            ci_available,
+            ci_selection,
+            _token_present,
+        )
+    } else if flipped.contains(&ws.id) {
+        card_view_back(state, ws, git_statuses, _token_present)
     } else {
         card_view_front(state, ws)
     };
@@ -424,13 +494,12 @@ fn card_view_front<'a>(state: &'a State, ws: &'a Workspace) -> Element<'a, Messa
     .spacing(2.0);
 
     // Barre d'actions en bas de carte : actions normales, ou confirmation
-    // inline (suppression / réinitialisation Git) si la carte est en attente.
-    let actions: Element<'a, Message> = match (
-        state.pending_delete.as_deref(),
-        state.reset_confirm_id.as_deref(),
-    ) {
-        (Some(id), _) if id == ws.id => delete_confirm_view(ws),
-        (_, Some(id)) if id == ws.id => reset_confirm_view(ws),
+    // inline de suppression si la carte est en attente. La confirmation de
+    // réinitialisation Git n'est affichée que sur la face Git (là où
+    // l'utilisateur a cliqué « Réinitialiser… »), pas sur la face principale,
+    // qui doit conserver ses actions complètes (CTA + icônes secondaires).
+    let actions: Element<'a, Message> = match state.pending_delete.as_deref() {
+        Some(id) if id == ws.id => delete_confirm_view(ws),
         _ => card_actions_front(ws, is_busy),
     };
 
@@ -535,6 +604,11 @@ fn card_actions_front<'a>(ws: &'a Workspace, is_busy: bool) -> Element<'a, Messa
             theme::MUTED,
         ),
         components::button::icon_only::<Message>(
+            Icon::CiCd,
+            Message::Workspaces(WorkspaceMessage::ToggleCiCd(ws.id.clone())),
+            theme::MUTED,
+        ),
+        components::button::icon_only::<Message>(
             Icon::Trash,
             Message::Workspaces(WorkspaceMessage::RequestDelete(ws.id.clone())),
             theme::DANGER,
@@ -565,6 +639,7 @@ fn delete_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
             "Annuler",
             Message::Workspaces(WorkspaceMessage::CancelDelete)
         ),
+        Space::new().width(Spacing::XS),
         components::button::danger::<Message>(
             "Supprimer",
             Message::Workspaces(WorkspaceMessage::ConfirmDelete(ws.id.clone())),
@@ -594,6 +669,7 @@ fn reset_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
             "Annuler",
             Message::Workspaces(WorkspaceMessage::CancelGitReset)
         ),
+        Space::new().width(Spacing::XS),
         components::button::danger::<Message>(
             "Réinitialiser",
             Message::Workspaces(WorkspaceMessage::ConfirmGitReset(ws.id.clone())),
@@ -620,7 +696,7 @@ fn suggest_repo_name(name: &str) -> String {
 /// Plus de champs texte inline : le token et le nom de repo migrent vers une
 /// modale dédiée. La checklist (5 lignes) tient toujours dans la hauteur fixe.
 fn card_view_back<'a>(
-    _state: &'a State,
+    state: &'a State,
     ws: &'a Workspace,
     git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
     token_present: bool,
@@ -655,7 +731,7 @@ fn card_view_back<'a>(
     .spacing(Spacing::SM);
 
     // Helper pour créer une ligne de checklist avec icône.
-    let check = |label: &'static str, ok: bool| -> Element<'a, Message> {
+    let check = |label: String, ok: bool| -> Element<'a, Message> {
         let (icon, color) = if ok {
             (Icon::Check, theme::SUCCESS)
         } else {
@@ -671,16 +747,22 @@ fn card_view_back<'a>(
 
     // Checklist unique, toujours visible (5 lignes ~ 120 px).
     let checklist = column![
-        check("Token GitHub", token_present),
-        check("Dépôt initialisé", git.initialized),
-        check("Remote", git.remote),
-        check("Branche dev", git.branch_dev),
-        check("Fichiers propres", !git.dirty),
+        check("Token GitHub".to_string(), token_present),
+        check("Dépôt initialisé".to_string(), git.initialized),
+        check("Remote".to_string(), git.remote),
+        check("Branche dev".to_string(), git.branch_dev),
+        check("Fichiers propres".to_string(), !git.dirty),
     ]
     .spacing(Spacing::XS);
 
     // Action principale selon le cas, sans formulaire inline.
-    let primary: Element<'a, Message> = if !token_present {
+    // Quand une réinitialisation est en attente de confirmation, on affiche
+    // la confirmation inline (même sur la face Git) pour éviter de devoir
+    // retourner sur la face avant.
+    let primary: Element<'a, Message> = if state.reset_confirm_id.as_deref() == Some(ws.id.as_str())
+    {
+        reset_confirm_view(ws)
+    } else if !token_present {
         components::button::primary::<Message>(
             "Configurer GitHub",
             Message::Workspaces(WorkspaceMessage::ConfigureGitHubAccess),
@@ -702,7 +784,7 @@ fn card_view_back<'a>(
         )
         .into()
     } else {
-        // Lien discret : réinitialisation (confirmation en modale à l'étape suivante).
+        // Lien discret : réinitialisation (confirmation inline sur la même face).
         iced::widget::button(text("Réinitialiser…").size(FontSize::SM))
             .on_press(Message::Workspaces(WorkspaceMessage::ResetGit(
                 ws.id.clone(),
@@ -720,6 +802,228 @@ fn card_view_back<'a>(
             .spacing(Spacing::MD)
             .height(Length::Fill)
             .padding(Spacing::LG),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(CARD_HEIGHT))
+    .style(theme::card);
+
+    card.into()
+}
+
+/// Carte face CI/CD : état CI, checklist de préparation.
+///
+/// Si le repo Git n'est pas prêt (pas initialisé ou pas de remote), affiche
+/// une checklist indiquant qu'il faut configurer Git d'abord, avec un bouton
+/// pour flipper vers la face Git. Sinon, affiche l'état CI (harness, pipelines,
+/// dernier run) et les actions appropriées.
+fn card_view_ci<'a>(
+    state: &'a State,
+    ws: &'a Workspace,
+    ci_statuses: &'a HashMap<String, crate::workspaces::status_data::CiCardStatus>,
+    git_statuses: &'a HashMap<String, crate::workspaces::status_data::GitCardStatus>,
+    ci_available: &'a HashMap<String, Vec<String>>,
+    ci_selection: &'a HashMap<String, HashSet<String>>,
+    _token_present: bool,
+) -> Element<'a, Message> {
+    let default_git = GitCardStatus::default();
+    let git = git_statuses.get(&ws.id).unwrap_or(&default_git);
+    let git_ready = git.initialized && git.remote;
+
+    let default_ci = CiCardStatus::default();
+    let ci = ci_statuses.get(&ws.id).unwrap_or(&default_ci);
+    let tone = status::ci_tone(ci, git_ready);
+
+    // Workflows découverts sur disque et sélection courante de ce workspace.
+    let available = ci_available.get(&ws.id).cloned().unwrap_or_default();
+    // Sélection locale (toggle immédiat) avec fallback sur la sélection persistée.
+    let my_selection = state
+        .ci_selection
+        .get(&ws.id)
+        .cloned()
+        .or_else(|| ci_selection.get(&ws.id).cloned())
+        .unwrap_or_default();
+
+    // Flèche de retour en haut à gauche.
+    let back = button(text("←").size(FontSize::MD))
+        .on_press(Message::Workspaces(WorkspaceMessage::ToggleCiCd(
+            ws.id.clone(),
+        )))
+        .padding([Spacing::XS, Spacing::SM])
+        .style(theme::ghost_button);
+
+    let label = if !git_ready {
+        "Repo non prêt"
+    } else if ci.enabled {
+        "CI active"
+    } else {
+        "CI inactive"
+    };
+    let pill = components::pill::<Message>(label, tone);
+
+    // En-tête : retour à gauche, titre, pastille d'état à droite.
+    let header = row![
+        back,
+        text("CI/CD").size(FontSize::LG - 2.0),
+        Space::new().width(Length::Fill),
+        pill,
+    ]
+    .align_y(iced::alignment::Vertical::Center)
+    .spacing(Spacing::SM);
+
+    // Helper pour créer une ligne de checklist avec icône.
+    let check = |label: String, ok: bool| -> Element<'a, Message> {
+        let (icon, color) = if ok {
+            (Icon::Check, theme::SUCCESS)
+        } else {
+            (Icon::Clock, theme::MUTED)
+        };
+        row![
+            components::icon::<Message>(icon, FontSize::SM, color),
+            text(label).size(FontSize::SM),
+        ]
+        .spacing(Spacing::XS)
+        .into()
+    };
+
+    // Checklist selon l'état du repo Git.
+    let checklist = if !git_ready {
+        column![
+            check("Dépôt Git initialisé".to_string(), git.initialized),
+            check("Remote configuré".to_string(), git.remote),
+        ]
+        .spacing(Spacing::XS)
+    } else if !ci.enabled {
+        column![
+            check("Repo prêt pour CI".to_string(), true),
+            check(
+                "Harness CI (.github/workflows/n8n-ci.yml)".to_string(),
+                ci.enabled
+            ),
+            check("Pipelines sélectionnés".to_string(), ci.selected_count > 0),
+        ]
+        .spacing(Spacing::XS)
+    } else {
+        let selected_count = my_selection.len();
+        let last_run_label = ci.last_run_status.as_deref().unwrap_or("—");
+        let last_run_time = ci.last_run_at.as_deref().unwrap_or("—");
+        column![
+            check("Repo prêt pour CI".to_string(), true),
+            check("Harness CI actif".to_string(), ci.enabled),
+            check(
+                format!("Pipelines sélectionnés ({})", selected_count),
+                selected_count > 0
+            ),
+            {
+                let r: Element<'a, Message> = row![
+                    components::icon::<Message>(Icon::Clock, FontSize::SM, theme::MUTED),
+                    text(format!(
+                        "Dernier run: {} à {}",
+                        last_run_label, last_run_time
+                    ))
+                    .size(FontSize::SM),
+                ]
+                .spacing(Spacing::XS)
+                .into();
+                r
+            },
+        ]
+        .spacing(Spacing::XS)
+    };
+
+    // Sélection fine des workflows quand la CI est active.
+    let selection_view: Element<'a, Message> = if ci.enabled && !available.is_empty() {
+        let mut items: Vec<Element<'a, Message>> = Vec::new();
+        for rel in &available {
+            let checked = my_selection.contains(rel);
+            let label = rel.strip_prefix("n8nPipelines/").unwrap_or(rel);
+            items.push(
+                row![
+                    components::button::icon_only::<Message>(
+                        if checked { Icon::Check } else { Icon::Clock },
+                        Message::Workspaces(WorkspaceMessage::ToggleCiSelection {
+                            id: ws.id.clone(),
+                            rel: rel.clone(),
+                        }),
+                        if checked {
+                            theme::SUCCESS
+                        } else {
+                            theme::MUTED
+                        },
+                    ),
+                    text(label.to_string()).size(FontSize::SM),
+                ]
+                .spacing(Spacing::XS)
+                .align_y(iced::alignment::Vertical::Center)
+                .into(),
+            );
+        }
+        container(
+            column![
+                text("Workflows à exécuter en CI")
+                    .size(FontSize::SM - 1.0)
+                    .style(theme::muted_text),
+                column(items).spacing(Spacing::XS),
+            ]
+            .spacing(Spacing::XS),
+        )
+        .padding([Spacing::SM, 0.0])
+        .into()
+    } else {
+        Space::new().width(0.0).height(0.0).into()
+    };
+
+    // Action principale selon le cas.
+    let primary: Element<'a, Message> = if !git_ready {
+        // Repo pas prêt : bouton pour aller configurer Git (flip vers face Git)
+        components::button::primary::<Message>(
+            "Configurer Git",
+            Message::Workspaces(WorkspaceMessage::ToggleGit(ws.id.clone())),
+        )
+        .into()
+    } else if !ci.enabled {
+        // Repo prêt mais CI pas activée : bouton pour activer
+        components::button::primary::<Message>(
+            "Activer la CI",
+            Message::Workspaces(WorkspaceMessage::Action(
+                WorkspaceAction::EnableCi,
+                ws.id.clone(),
+            )),
+        )
+        .into()
+    } else {
+        // CI active : bouton désactiver + appliquer sélection
+        row![
+            components::button::danger::<Message>(
+                "Désactiver la CI",
+                Message::Workspaces(WorkspaceMessage::Action(
+                    WorkspaceAction::DisableCi,
+                    ws.id.clone(),
+                )),
+            ),
+            components::button::primary::<Message>(
+                "Appliquer sélection",
+                Message::Workspaces(WorkspaceMessage::SaveCiSelection(ws.id.clone())),
+            ),
+        ]
+        .spacing(Spacing::SM)
+        .align_y(iced::alignment::Vertical::Center)
+        .into()
+    };
+
+    let footer =
+        row![primary, Space::new().width(Length::Fill)].align_y(iced::alignment::Vertical::Center);
+
+    let card = container(
+        column![
+            header,
+            checklist,
+            selection_view,
+            Space::new().height(Length::Fill),
+            footer,
+        ]
+        .spacing(Spacing::MD)
+        .height(Length::Fill)
+        .padding(Spacing::LG),
     )
     .width(Length::Fill)
     .height(Length::Fixed(CARD_HEIGHT))
@@ -821,6 +1125,32 @@ mod tests {
     }
 
     #[test]
+    fn test_reset_git_confirmation_is_per_workspace_and_cleared() {
+        let mut state = State::default();
+
+        // Demander le reset sur ws-1 : la confirmation est posée pour ce workspace seulement.
+        update(&mut state, &WorkspaceMessage::ResetGit("ws-1".to_string()));
+        assert_eq!(state.reset_confirm_id.as_deref(), Some("ws-1"));
+
+        // Une confirmation pour ws-2 ne doit pas écraser celle de ws-1.
+        update(&mut state, &WorkspaceMessage::ResetGit("ws-2".to_string()));
+        assert_eq!(state.reset_confirm_id.as_deref(), Some("ws-2"));
+
+        // Annuler efface la confirmation en cours.
+        update(&mut state, &WorkspaceMessage::CancelGitReset);
+        assert_eq!(state.reset_confirm_id.as_deref(), None);
+
+        // Re-poser puis confirmer : la confirmation est effacée (cohérence avec ConfirmDelete).
+        update(&mut state, &WorkspaceMessage::ResetGit("ws-1".to_string()));
+        assert_eq!(state.reset_confirm_id.as_deref(), Some("ws-1"));
+        update(
+            &mut state,
+            &WorkspaceMessage::ConfirmGitReset("ws-1".to_string()),
+        );
+        assert_eq!(state.reset_confirm_id.as_deref(), None);
+    }
+
+    #[test]
     fn test_suggest_repo_name_normalizes() {
         // Kebab-case minuscule, sans camelCase ni PascalCase.
         assert_eq!(suggest_repo_name("Mon Workspace N8N"), "mon-workspace-n8n");
@@ -837,8 +1167,22 @@ mod tests {
         let state = State::default();
         let workspaces: Vec<Workspace> = vec![];
         let flipped = HashSet::new();
+        let flipped_ci = HashSet::new();
         let git_statuses = HashMap::new();
-        let _ = view(&state, &workspaces, &flipped, &git_statuses, false);
+        let ci_statuses = HashMap::new();
+        let ci_available = HashMap::new();
+        let ci_selection = HashMap::new();
+        let _ = view(
+            &state,
+            &workspaces,
+            &flipped,
+            &flipped_ci,
+            &git_statuses,
+            &ci_statuses,
+            &ci_available,
+            &ci_selection,
+            false,
+        );
     }
 
     #[test]
@@ -856,7 +1200,21 @@ mod tests {
         );
         let workspaces = vec![ws];
         let flipped = HashSet::new();
+        let flipped_ci = HashSet::new();
         let git_statuses = HashMap::new();
-        let _ = view(&state, &workspaces, &flipped, &git_statuses, true);
+        let ci_statuses = HashMap::new();
+        let ci_available = HashMap::new();
+        let ci_selection = HashMap::new();
+        let _ = view(
+            &state,
+            &workspaces,
+            &flipped,
+            &flipped_ci,
+            &git_statuses,
+            &ci_statuses,
+            &ci_available,
+            &ci_selection,
+            true,
+        );
     }
 }

@@ -205,14 +205,41 @@ fn both_card_faces_render() {
     );
     let workspaces = vec![workspace];
     let git_statuses = HashMap::new();
+    let ci_statuses = HashMap::new();
     let screen = workspaces_state().workspaces_screen;
 
     // Face avant.
     let front = HashSet::new();
-    let _ = workspaces::view(&screen, &workspaces, &front, &git_statuses, true);
+    let flipped_ci = HashSet::new();
+    let ci_available = HashMap::new();
+    let ci_selection = HashMap::new();
+    let _ = workspaces::view(
+        &screen,
+        &workspaces,
+        &front,
+        &flipped_ci,
+        &git_statuses,
+        &ci_statuses,
+        &ci_available,
+        &ci_selection,
+        true,
+    );
 
     // Face Git (carte retournée).
     let mut flipped = HashSet::new();
     flipped.insert("ws-1".to_string());
-    let _ = workspaces::view(&screen, &workspaces, &flipped, &git_statuses, true);
+    let flipped_ci = HashSet::new();
+    let ci_available = HashMap::new();
+    let ci_selection = HashMap::new();
+    let _ = workspaces::view(
+        &screen,
+        &workspaces,
+        &flipped,
+        &flipped_ci,
+        &git_statuses,
+        &ci_statuses,
+        &ci_available,
+        &ci_selection,
+        true,
+    );
 }

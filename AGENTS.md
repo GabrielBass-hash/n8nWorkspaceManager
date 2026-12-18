@@ -14,6 +14,7 @@
 | `cargo machete` | Dépendances déclarées mais inutilisées |
 | `bacon` | Boucle locale alignée sur le gate CI (clippy / nextest / deny) |
 | `dist/n8n-launcher --self-test` | Smoke-test built binary (needs display/Xvfb on Linux) |
+| `bash scripts/dev-visual.sh [--workspaces N] [--fresh]` | Banc d'essai visuel isolé (sandbox, docker stub, git+CI/CD prêt, ICED_MCP=1) |
 
 ## Project Structure
 
@@ -36,6 +37,8 @@ n8n-launcher/                   # Single crate, single binary
 │   ├── remote/                 # SSH, generated hook/deploy.py, server status
 │   ├── ui/                     # iced components, screens, theme, icons
 │   └── workspaces/             # lifecycle controller, status, close, CI harness
+├── examples/
+│   └── seed_dev_config.rs      # Générateur de données de démo (bare repo git, workflows, CI)
 ├── tests/
 │   └── docker_integration.rs   # 3 tests; auto-skips without Docker daemon
 Cargo.toml                      # version = "6.0.0" (workspace, single source of truth)
@@ -60,12 +63,37 @@ scripts/
 - **French labels** in status/enum strings (`workspaces/status.rs`, CI rationale) — intentional for target audience
 - **Generated files are marker-commented** — CI harness (`.github/workflows/n8n-ci.yml`), remote hook/deploy.py, templates — do not edit by hand
 
+## 🔴 Règle impérative — réflexe visuel automatique sur toute modif UI/UX
+
+Toute modification qui touche à l'interface utilisateur (`src/ui/`,
+`src/app/` côté présentation, cartes, flips, aspects, boutons, notices,
+filtres, palette, taille de carte, …) doit déclencher systématiquement,
+**avant de considérer la modification comme terminée** :
+
+1. **Lancer le bac à sable visuel** :
+   ```bash
+   bash scripts/dev-visual.sh --fresh
+   ```
+2. **Reproduire le flux utilisateur concerné** (création, démarrage, flip
+   d'aspect, filtre, erreur, …) dans le bac à sable isolé.
+3. **Vérifier visuellement** (via `snapshot` / `screenshot` / `state` du pont
+   `iced-mcp`) qu'aucune page, modal ou overlay n'apparaît, et que la carte
+   garde une taille fixe à chaque flip.
+4. **Confirmer que les contraintes UI/UX (§1–5) sont respectées.**
+
+Si la vérification visuelle n'a pas été effectuée ou échoue, la modification
+n'est pas terminée : il faut corriger et re-tester dans le bac à sable.
+
+Détail complet de la procédure : voir section
+"Tests visuels par IA — banc d'essai UI/UX" plus bas dans ce document.
+
 ## Testing
 
 - **Unit tests** (`cargo test --lib --workspace --all-features`): 142 tests, fast, no external deps
 - **Integration tests** (`cargo test --test docker_integration`): 3 tests, require Docker daemon; auto-skip if unavailable; Windows skipped for lifecycle test
 - **CI order**: `lint` → `test` (matrix ubuntu/macos/windows) → `integration` (ubuntu) → `release-smoke` (matrix)
 - **`--self-test`** proves iced window can open; CI runs it on built binary on all three OS (Xvfb on Linux)
+- **Tests visuels** (`bash scripts/dev-visual.sh`): banc d'essai isolé avec `ICED_MCP=1` + feature `dev-mcp` (alias `agent`) pour vérifier l'UI sans Docker ni config réelle (voir section ci-dessous).
 
 ## Common Gotchas
 
@@ -185,3 +213,89 @@ Any new workspace-bound feature **must**:
 
 `app::prompt_first_launch()` renders its steps **directly on the launcher page**
 (inline banner / inline card), never as a separate screen or wizard.
+
+---
+
+## Tests visuels par IA — banc d'essai UI/UX (`scripts/dev-visual.sh`)
+
+**Objectif** : vérifier le flux UI/UX utilisateur (double-clic, flips de carte,
+aspects, états de chargement, erreurs, filtres) sans Docker, sans config
+réelle et sans fenêtre persistante. Le banc tourne dans un bac à sable isolé
+(XDG_*, work dir) et expose le pont `iced-mcp` pour qu'un agent puisse
+inspecter et piloter l'application.
+
+### Prérequis
+
+- `ICED_MCP=1` est forcé par le script ; la feature `dev-mcp` (alias `agent`)
+  est activée au build (`cargo build --features dev-mcp`).
+- Le binaire `iced-mcp` du pont est déjà présent à
+  `.opencode/mcp/iced-mcp/bin/iced-mcp`.
+- Sur Linux headless : un display est nécessaire (`export DISPLAY=:99` ou Xvfb),
+  comme pour `--self-test`.
+
+### Flux d'une vérification visuelle
+
+1. **Lancer le banc** :
+   ```bash
+   bash scripts/dev-visual.sh --workspaces 2 --fresh
+   ```
+   - Crée un sandbox `${TMPDIR}/n8n-launcher-visual` (ou `SANDBOX`).
+   - Installe un bouchon `docker` qui simule des conteneurs **running** via `docker compose ps --format json` (pas de vrai daemon, `up`/`down`/`exec` réussissent).
+   - Seme 2 workspaces STOPPED avec git initialisé, bare repo distant, token GitHub factice, 3 workflows d’exemple et harness CI généré via `examples/seed_dev_config.rs`.
+   - Ouvre le launcher avec `ICED_MCP=1`.
+
+2. **Inspecter l'écran** (via `iced-mcp` / le pont iced) :
+   - `snapshot` : liste ce qui est à l'écran (ref, kind, texte, id, position,
+     taille) — cartes, boutons d'aspect, filtres, notices.
+   - `screenshot` / `inspect_point` : pour le canvas et les zones non textuelles
+     (icônes SVG, palette de couleurs, bordures).
+   - `state` : vérifie l'état interne du `LauncherState` (écran actif,
+     workspaces occupés, filtre, recherche…).
+
+3. **Piloter l'UI** (par `text`, `id` ou `ref` — préférer `id`) :
+   - `text` : clic sur un libellé visible.
+   - `id` : clic sur un bouton d'aspect ou un contrôle par son id.
+   - `ref` : clic par référence de snapshot.
+   - `wait_for` / `expect_message` : attendre qu'un message d'état apparaisse
+     après une action (chargement, erreur, succès).
+
+4. **Vérifier les contraintes UI/UX** (section ci-dessus, §1–5) :
+   - Pas de page/modal/overlay : tout doit rester dans la carte.
+   - Taille fixe au flip : pas de saut de layout entre les faces.
+   - État déduit du workspace (pas de vue statique unique).
+
+5. **Reprendre sur une fixture connue** (feature `dev-mcp`, côté code) :
+   `app/mod.rs` expose 5 fixtures réutilisables :
+   - `workspaces-vides` — grille vide, aucun workspace.
+   - `cartes-demo` — workspaces arrêtés (semailles `dev-visual.sh`).
+   - `carte-occupee` — première carte en opération (double-clic inerte).
+   - `filtre-en-marche` — filtre « En marche » + recherche non vide.
+   - `git-ci-pret` — workspaces avec git initialisé, bare repo distant, token GitHub factice, 3 workflows d'exemple et harness CI prêt (idéal pour tester les flips Git et CI/CD).
+
+6. **Tester les flips Git et CI/CD** (aspect faces) :
+   - Cliquer sur le bouton aspect `Git` d'une carte → la carte se retourne sur la face Git montrant : `Token GitHub`, `Dépôt initialisé`, `Remote`, `Branche dev`, `Fichiers propres`.
+   - Cliquer sur le bouton aspect `CI/CD` d'une carte → la carte se retourne sur la face CI/CD montrant : `CI active`, `Repo prêt pour CI`, `Harness CI actif`, `Pipelines sélectionnés (3)` avec la liste des 3 workflows (`manual-transform.json`, `schedule-to-email.json`, `webhook-to-db.json`).
+   - Cliquer sur `←` (retour) pour revenir à la face avant.
+   - Confirmer que la taille de carte reste identique à chaque flip (pas de saut de layout).
+   - Confirmer qu'aucune page, modal ou overlay n'apparaît : tout reste dans la carte.
+
+### Ce qui n'est pas couvert (gaps connus)
+
+- `monitoring/bootstrap.rs::capture_exceptions()` est un no-op : les exceptions
+  non capturées n'alimentent pas le journal visuel.
+- `remote/ssh.rs::scp()` retourne `"Not implemented"` : le flux SCP ne peut pas
+  être vérifié visuellement.
+
+### Règles à respecter pour toute modif visuelle
+
+Toute modification de l'interface doit passer par ce banc **avant** d'être
+considérée terminée :
+
+1. Ouvrir le banc avec `--fresh` (état propre).
+2. Reproduire le flux utilisateur concerné (création, démarrage, flip
+   d'aspect, filtre, erreur…).
+3. Confirmer qu'aucune page/modal/overlay n'apparaît et que la taille de carte
+   reste fixe à chaque flip.
+4. Lancer `cargo fmt --check` et `cargo clippy` sur la zone modifiée.
+5. Ne pas éditer à la main les artefacts générés (`.github/workflows/n8n-ci.yml`,
+   `post-receive`, `deploy.py`, `core/templates.rs`).
