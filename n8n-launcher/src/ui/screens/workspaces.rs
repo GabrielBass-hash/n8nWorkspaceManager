@@ -662,6 +662,11 @@ fn reset_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
     } else {
         format!("Réinitialiser Git pour « {} » ?", ws.name)
     };
+    // La rangée de confirmation porte déjà son `Space::Fill` pour pousser les
+    // boutons à droite. Elle est rendue directement comme pied de carte (pleine
+    // largeur) et jamais imbriquée dans une autre `Row` avec `Space::Fill` :
+    // sinon son budget de largeur s'effondre (compression iced) et les boutons
+    // « Annuler » / « Réinitialiser » deviennent invisibles.
     row![
         text(message).size(FontSize::SM).style(theme::muted_text),
         Space::new().width(Length::Fill),
@@ -677,6 +682,7 @@ fn reset_confirm_view<'a>(ws: &'a Workspace) -> Element<'a, Message> {
     ]
     .spacing(Spacing::SM)
     .align_y(iced::alignment::Vertical::Center)
+    .width(Length::Fill)
     .into()
 }
 
@@ -759,10 +765,8 @@ fn card_view_back<'a>(
     // Quand une réinitialisation est en attente de confirmation, on affiche
     // la confirmation inline (même sur la face Git) pour éviter de devoir
     // retourner sur la face avant.
-    let primary: Element<'a, Message> = if state.reset_confirm_id.as_deref() == Some(ws.id.as_str())
-    {
-        reset_confirm_view(ws)
-    } else if !token_present {
+    let resetting = state.reset_confirm_id.as_deref() == Some(ws.id.as_str());
+    let primary: Element<'a, Message> = if !token_present {
         components::button::primary::<Message>(
             "Configurer GitHub",
             Message::Workspaces(WorkspaceMessage::ConfigureGitHubAccess),
@@ -794,8 +798,16 @@ fn card_view_back<'a>(
             .into()
     };
 
-    let footer =
-        row![primary, Space::new().width(Length::Fill)].align_y(iced::alignment::Vertical::Center);
+    // La confirmation inline occupe toute la largeur de la carte et ne doit
+    // pas être enveloppée dans une rangée `Space::Fill` (double Fill imbriqué
+    // = effondrement du layout). Elle est donc rendue directement comme pied.
+    let footer: Element<'a, Message> = if resetting {
+        reset_confirm_view(ws)
+    } else {
+        row![primary, Space::new().width(Length::Fill)]
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    };
 
     let card = container(
         column![header, checklist, Space::new().height(Length::Fill), footer,]
@@ -1183,6 +1195,159 @@ mod tests {
             &ci_selection,
             false,
         );
+    }
+
+    /// Collecte les bornes de tous les textes d'un arbre de widgets.
+    ///
+    /// Sert aux tests de layout : en iced, un widget `Text` ne mesure pas son
+    /// propre bouton parent ; on retrouve donc chaque libellé par son contenu
+    /// et on vérifie que sa largeur allouée reste exploitable.
+    struct TextBounds {
+        entries: Vec<(String, iced::Rectangle)>,
+    }
+
+    impl iced::advanced::widget::Operation for TextBounds {
+        fn traverse(
+            &mut self,
+            operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation),
+        ) {
+            operate(self);
+        }
+
+        fn text(&mut self, _id: Option<&iced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+            self.entries.push((text.to_string(), bounds));
+        }
+    }
+
+    /// Renderer headless `tiny-skia` (pas de GPU ni d'affichage requis),
+    /// partagé par les mesures de layout d'un même test.
+    fn test_renderer() -> iced::Renderer {
+        use iced::advanced::renderer::Headless;
+
+        iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("renderer headless tiny-skia indisponible")
+    }
+
+    /// Calcule les bornes de tous les textes d'un `Element` pour une taille
+    /// donnée.
+    fn layout_text_bounds(
+        renderer: &iced::Renderer,
+        element: &mut Element<'_, Message>,
+        width: f32,
+        height: f32,
+    ) -> Vec<(String, iced::Rectangle)> {
+        use iced::advanced::layout::{Layout, Limits};
+        use iced::advanced::widget::Tree;
+
+        let mut tree = Tree::new(element.as_widget());
+        let limits = Limits::new(iced::Size::ZERO, iced::Size::new(width, height));
+        let node = element.as_widget_mut().layout(&mut tree, renderer, &limits);
+        let mut operation = TextBounds {
+            entries: Vec::new(),
+        };
+        element
+            .as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), renderer, &mut operation);
+        operation.entries
+    }
+
+    /// Largeur naturelle (non contrainte) d'un libellé de bouton au même
+    /// style que dans la carte. Sert de référence indépendante de la police
+    /// système du CI.
+    fn natural_label_width(renderer: &iced::Renderer, label: &'static str) -> f32 {
+        let mut probe: Element<'_, Message> = text(label).size(FontSize::SM).into();
+        layout_text_bounds(renderer, &mut probe, 2000.0, CARD_HEIGHT)[0]
+            .1
+            .width
+    }
+
+    #[test]
+    fn test_git_reset_confirmation_buttons_keep_usable_width_on_card() {
+        use crate::workspaces::status_data::GitCardStatus;
+
+        let mut state = State {
+            reset_confirm_id: Some("ws-1".to_string()),
+            ..Default::default()
+        };
+        let ws = workspace("ws-1", "Alpha", WorkspaceState::STOPPED);
+        let mut git_statuses = HashMap::new();
+        git_statuses.insert(
+            ws.id.clone(),
+            GitCardStatus {
+                initialized: true,
+                ..Default::default()
+            },
+        );
+
+        // Largeur réelle d'une carte en grille 2 colonnes dans la fenêtre par
+        // défaut (1180 - 2×28 de padding - 16 de gap, le tout / 2).
+        let card_width = 554.0;
+        let renderer = test_renderer();
+        let natural_cancel = natural_label_width(&renderer, "Annuler");
+        let natural_reset = natural_label_width(&renderer, "Réinitialiser");
+
+        let mut element = card_view_back(&state, &ws, &git_statuses, true);
+        let bounds = layout_text_bounds(&renderer, &mut element, card_width, CARD_HEIGHT);
+
+        let find = |label: &str| -> iced::Rectangle {
+            bounds
+                .iter()
+                .find(|(content, _)| content == label)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "libellé {label:?} absent du layout de la face Git ; textes: {:?}",
+                        bounds
+                            .iter()
+                            .map(|(content, _)| content.as_str())
+                            .collect::<Vec<_>>()
+                    )
+                })
+        };
+
+        let cancel = find("Annuler");
+        let reset = find("Réinitialiser");
+
+        // Régression : quand la ligne de confirmation était imbriquée dans une
+        // autre `Row` avec `Space::Fill`, iced comprimait la rangée interne et
+        // les deux boutons perdaient la moitié de leur largeur (texte tronqué,
+        // boutons quasi invisibles). La largeur allouée à chaque libellé doit
+        // rester proche de sa largeur naturelle.
+        assert!(
+            cancel.width >= natural_cancel * 0.9,
+            "le bouton Annuler est écrasé: {} px alloués pour {} px naturels ({cancel:?})",
+            cancel.width,
+            natural_cancel
+        );
+        assert!(
+            reset.width >= natural_reset * 0.9,
+            "le bouton Réinitialiser est écrasé: {} px alloués pour {} px naturels ({reset:?})",
+            reset.width,
+            natural_reset
+        );
+
+        // Les deux actions doivent rester à l'intérieur de la carte, dans
+        // l'ordre Annuler puis Réinitialiser, sans se chevaucher.
+        for (name, rect) in [("Annuler", cancel), ("Réinitialiser", reset)] {
+            assert!(
+                rect.x >= 0.0 && rect.x + rect.width <= card_width + 0.5,
+                "{name} déborde de la carte ({card_width}px): {rect:?}"
+            );
+        }
+        assert!(
+            cancel.x + cancel.width <= reset.x + 0.5,
+            "les boutons se chevauchent: Annuler={cancel:?}, Réinitialiser={reset:?}"
+        );
+
+        // Le clic annule bien la confirmation (et non une autre action).
+        drop(element);
+        state.reset_confirm_id = Some("ws-1".to_string());
+        update(&mut state, &WorkspaceMessage::CancelGitReset);
+        assert_eq!(state.reset_confirm_id, None);
     }
 
     #[test]
